@@ -19,6 +19,7 @@ const shelfGroups = [
 ];
 
 const state = { selected: [], activeTab: 'All', stake: 100 };
+let slowSidebarListenerBound = false;
 
 const money = (value) => `ETB ${Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
@@ -73,23 +74,22 @@ function render() {
         <div class="header-nav-row"><nav class="desktop-nav"><a class="active" href="#football">Home</a><a href="#football-markets">Football</a><a href="#football-markets">Live</a><a href="#football-markets">Ethiopia</a><a href="#football-markets">Popular</a><a href="#football-markets">How it works</a></nav><div class="header-status"><span></span>Demo mode · Synthetic data</div><button class="menu" aria-label="Open menu">☰</button></div>
       </header>
 
-      <main>
-        <section class="market-home" id="football">
+      <main><div class="market-dashboard">
+        <div class="market-main"><section class="market-home" id="football">
           <article class="featured-market"><div class="featured-head"><div><span class="market-kicker">Ethiopia Premier League · Today</span><h1>St. George <span>vs</span> Ethiopia Bunna</h1></div><div class="feature-controls"><button aria-label="Previous match">‹</button><button aria-label="Next match">›</button></div></div><div class="featured-body"><div class="team-column"><span class="featured-mark">S</span><strong>St. George</strong><small>Home</small></div><div class="featured-odds"><div><span>Home win</span><button class="feature-odd" data-match="1" data-key="home" data-odds="2.10">2.10</button></div><div><span>Draw</span><button class="feature-odd" data-match="1" data-key="draw" data-odds="3.20">3.20</button></div><div><span>Away win</span><button class="feature-odd" data-match="1" data-key="away" data-odds="2.75">2.75</button></div><p>Kickoff 18:00 · Addis Ababa</p></div><div class="team-column away-team"><span class="featured-mark light">E</span><strong>Ethiopia Bunna</strong><small>Away</small></div></div><div class="featured-footer"><span>Match result · Fixed odds</span><button data-scroll="football-markets">View all markets <b>→</b></button></div></article>
-          <aside class="home-rail"><button class="combo-button"><span>✦</span> Build a ticket</button><div class="rail-card rail-live"><span class="rail-kicker"><i></i> LIVE NOW</span><strong>Follow matches<br />as they unfold.</strong><p>Live scores and price updates are part of the ROVVA test environment.</p><button data-scroll="football-markets">See live matches <b>→</b></button></div><div class="rail-card league-list"><span class="rail-kicker">POPULAR LEAGUES</span><button><span class="league-icon">E</span><b>Ethiopia Premier League</b><em>12 matches ›</em></button><button><span class="league-icon blue">P</span><b>Premier League</b><em>36 matches ›</em></button><button><span class="league-icon gold">C</span><b>CAF Champions League</b><em>18 matches ›</em></button></div></aside>
         </section>
 
-        <section class="extended-market-layout" id="football-markets">
+        <section class="market-shelves" id="football-markets">
           <div class="shelf-area">${shelfGroups.map((group, index) => shelfSection(group, index)).join('')}</div>
-          <aside class="extended-sidebar">
+        </section></div>
+        <aside class="sidebar-track"><div class="sidebar-viewport"><div class="slow-sidebar">
             <button class="combo-button"><span>✦</span> Build a ticket</button>
             <div class="side-download"><span>ROVVA ON MOBILE</span><strong>Keep every match<br />within reach.</strong><button>Coming soon <b>→</b></button><i>R</i></div>
             <div class="side-card"><span class="rail-kicker">POPULAR LEAGUES</span><button class="side-list-row"><span class="league-icon">E</span><b>Ethiopia Premier League</b><em>12 ›</em></button><button class="side-list-row"><span class="league-icon blue">P</span><b>Premier League</b><em>36 ›</em></button><button class="side-list-row"><span class="league-icon gold">C</span><b>CAF Champions League</b><em>18 ›</em></button><button class="side-list-row"><span class="league-icon violet">L</span><b>La Liga</b><em>22 ›</em></button></div>
             <div class="side-card side-trending"><span class="rail-kicker">TRENDING MARKETS</span><div><strong>St. George vs Ethiopia Bunna</strong><span>Home win</span><b class="up">2.10</b></div><div><strong>Liverpool vs Chelsea</strong><span>Match result</span><b class="up">1.76</b></div><div><strong>Al Ahly vs Esperance</strong><span>Live match</span><b class="down">3.60</b></div><div><strong>Barcelona vs Sevilla</strong><span>Match result</span><b class="up">1.61</b></div></div>
             <div class="side-card side-note"><span>✦</span><p><strong>Demo environment</strong><br />Prices and markets are simulated while ROVVA is in product testing.</p></div>
-          </aside>
-        </section>
-      </main>
+        </div></div></aside>
+      </div></main>
       <footer><span>ROVVA © 2026</span><span>Prototype interface · Not available for real-money play</span><span>Built for Ethiopia, designed for Africa</span></footer>
     </div>`;
   bindEvents();
@@ -114,6 +114,29 @@ function bindEvents() {
   }));
   document.querySelector('#stake')?.addEventListener('input', (event) => { state.stake = Math.max(0, Number(event.target.value) || 0); render(); document.querySelector('#stake')?.focus(); });
   document.querySelector('[data-preview]')?.addEventListener('click', () => alert('Demo mode: this would open an eligibility, payment, and confirmation flow once ROVVA is licensed and connected to approved providers.'));
+  setupSlowSidebar();
+}
+
+function updateSlowSidebar() {
+  const dashboard = document.querySelector('.market-dashboard');
+  const viewport = document.querySelector('.sidebar-viewport');
+  const sidebar = document.querySelector('.slow-sidebar');
+  if (!dashboard || !viewport || !sidebar) return;
+  if (!window.matchMedia('(min-width: 901px)').matches) { sidebar.style.transform = ''; return; }
+
+  const dashboardTop = window.scrollY + dashboard.getBoundingClientRect().top;
+  const travel = Math.max(0, sidebar.scrollHeight - viewport.clientHeight);
+  const scrollRange = Math.max(1, dashboard.offsetHeight - viewport.clientHeight);
+  const progress = Math.min(1, Math.max(0, (window.scrollY + 116 - dashboardTop) / scrollRange));
+  sidebar.style.transform = `translate3d(0, ${-travel * progress}px, 0)`;
+}
+
+function setupSlowSidebar() {
+  updateSlowSidebar();
+  if (slowSidebarListenerBound) return;
+  slowSidebarListenerBound = true;
+  window.addEventListener('scroll', updateSlowSidebar, { passive: true });
+  window.addEventListener('resize', updateSlowSidebar);
 }
 
 render();

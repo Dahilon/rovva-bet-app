@@ -206,10 +206,50 @@ function footballHubTemplate() {
 
 const featuredEventIds = ['st-george-bunna', 'city-arsenal', 'al-ahly-esperance', 'sundowns-mazembe', 'wolaita-hawassa'];
 
+function featuredChartTemplate(event) {
+  const source = demoProbabilityHistory(event);
+  const stride = Math.max(1, Math.floor(source.length / 72));
+  const history = source.filter((_, index) => index % stride === 0 || index === source.length - 1);
+  const keys = [['home', '#f3bd31'], ['draw', '#8f9aad'], ['away', '#ef4765']];
+  const values = history.flatMap((point) => keys.map(([key]) => Number(point[key])));
+  let low = Math.max(0, Math.floor((Math.min(...values) - 4) / 5) * 5);
+  let high = Math.min(100, Math.ceil((Math.max(...values) + 4) / 5) * 5);
+  if (high - low < 20) { low = Math.max(0, low - 5); high = Math.min(100, high + 5); }
+  const width = 392;
+  const height = 174;
+  const y = (value) => 8 + (high - value) / Math.max(1, high - low) * (height - 24);
+  const x = (index) => index / Math.max(1, history.length - 1) * width;
+  const pathFor = (key) => history.map((point, index) => {
+    const px = x(index).toFixed(1);
+    const py = y(Number(point[key])).toFixed(1);
+    if (index === 0) return `M${px} ${py}`;
+    const previousY = y(Number(history[index - 1][key])).toFixed(1);
+    return `L${px} ${previousY}L${px} ${py}`;
+  }).join('');
+  const gridValues = [high, (high + low) / 2, low];
+  const probabilities = eventProbabilities(event);
+  const clipId = `featured-clip-${event.id}`;
+  return `<div class="featured-chart-panel" data-featured-chart data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="Synthetic probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
+    <div class="featured-chart-head"><span>${t('Probability movement')}</span><small>${t('Synthetic history')}</small></div>
+    <div class="featured-chart-legend">
+      ${[['home', event.home, probabilities[0], '#f3bd31'], ['draw', t('Draw'), probabilities[1], '#8f9aad'], ['away', event.away, probabilities[2], '#ef4765']].map(([key, label, value, color]) => `<span data-featured-series="${key}"><i style="--series-color:${color}"></i><b>${escapeHtml(label)}</b><strong data-featured-value>${Math.round(value)}%</strong></span>`).join('')}
+    </div>
+    <svg class="featured-chart-svg" viewBox="0 0 440 174" role="img" aria-label="Interactive probability trend lines">
+      <defs><clipPath id="${clipId}"><rect data-featured-clip x="0" y="0" width="392" height="174"/></clipPath></defs>
+      ${gridValues.map((value) => `<line x1="0" x2="392" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/><text x="438" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${Math.round(value)}%</text>`).join('')}
+      ${keys.map(([key, color]) => `<path class="featured-chart-history" d="${pathFor(key)}" stroke="${color}"/><path class="featured-chart-active" d="${pathFor(key)}" stroke="${color}" clip-path="url(#${clipId})"/><circle data-featured-marker="${key}" cx="392" cy="${y(Number(history.at(-1)[key])).toFixed(1)}" r="3.5" fill="${color}"/>`).join('')}
+      <line class="featured-chart-crosshair" data-featured-crosshair x1="392" x2="392" y1="8" y2="158"/>
+      <rect class="featured-chart-scrub-area" x="0" y="0" width="392" height="174"/>
+    </svg>
+    <div class="featured-chart-tooltip" data-featured-tooltip aria-hidden="true"></div>
+  </div>`;
+}
+
 function featuredTemplate() {
   const featuredEvents = featuredEventIds.map(eventById).filter(Boolean);
   const event = featuredEvents[state.featuredIndex % featuredEvents.length];
   const eventStatus = event.status === 'live' ? `${t('Live')} · ${event.startsAt.replace('Live · ', '')}` : event.startsAt;
+  const probabilities = eventProbabilities(event);
   return `<section class="featured-wrap" aria-label="Featured match">
     <article class="featured-match ${state.featuredDirection ? `slide-${state.featuredDirection}` : ''}">
       <a class="featured-hit-area" href="/event/${event.id}" data-link data-open-event="${event.id}" aria-label="${escapeHtml(`Open ${event.home} vs ${event.away}`)}"></a>
@@ -218,14 +258,14 @@ function featuredTemplate() {
         <div><button type="button" data-featured-previous aria-label="${t('Previous')}">‹</button><button type="button" data-featured-next aria-label="${t('Next')}">›</button></div>
       </div>
       <div class="featured-body">
-        <div class="featured-team"><span>${escapeHtml(event.home.charAt(0))}</span><strong>${escapeHtml(event.home)}</strong><small>${t('Home')}</small></div>
-        <div class="featured-prices">
-          <div><span>${t('Home win')}</span>${oddsButton(event, 'home', true)}</div>
-          <div><span>${t('Draw')}</span>${oddsButton(event, 'draw', true)}</div>
-          <div><span>${t('Away win')}</span>${oddsButton(event, 'away', true)}</div>
+        <div class="featured-bet-panel">
+          ${[['home', event.home, t('Home win'), probabilities[0]], ['draw', t('Draw'), t('Match result'), probabilities[1]], ['away', event.away, t('Away win'), probabilities[2]]].map(([key, label, detail, probability]) => {
+            const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
+            return `<div class="featured-bet-row"><span><b>${escapeHtml(label)}</b><small>${escapeHtml(detail)}</small></span><em>${Number(event.odds[key]).toFixed(2)}x</em><button class="${selected ? 'selected' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}">${Math.round(probability)}%</button></div>`;
+          }).join('')}
           <small>${escapeHtml(eventStatus)} · ${escapeHtml(event.country)}</small>
         </div>
-        <div class="featured-team"><span class="away">${escapeHtml(event.away.charAt(0))}</span><strong>${escapeHtml(event.away)}</strong><small>${t('Away')}</small></div>
+        ${featuredChartTemplate(event)}
       </div>
       <div class="featured-context"><span><b>1X2</b> ${t('Match result')}</span><span><b>Demo</b> Synthetic prices</span></div>
       <div class="featured-foot"><span>${t('Match result')} · ${t('Fixed demo odds')}</span><a href="/event/${event.id}" data-link>${t('Open match')} →</a></div>
@@ -752,6 +792,70 @@ function setupFeaturedAnimation() {
   window.setTimeout(finish, 500);
 }
 
+function setupFeaturedChart() {
+  const panel = document.querySelector('[data-featured-chart]');
+  const svg = panel?.querySelector('.featured-chart-svg');
+  if (!panel || !svg) return;
+  let history;
+  try { history = JSON.parse(panel.dataset.history || '[]'); } catch { return; }
+  if (!history.length) return;
+  const keys = ['home', 'draw', 'away'];
+  const colors = { home: '#f3bd31', draw: '#8f9aad', away: '#ef4765' };
+  const low = Number(panel.dataset.low);
+  const high = Number(panel.dataset.high);
+  const clip = panel.querySelector('[data-featured-clip]');
+  const crosshair = panel.querySelector('[data-featured-crosshair]');
+  const tooltip = panel.querySelector('[data-featured-tooltip]');
+  const markers = Object.fromEntries(keys.map((key) => [key, panel.querySelector(`[data-featured-marker="${key}"]`)]));
+  const y = (value) => 8 + (high - value) / Math.max(1, high - low) * 150;
+  const setPoint = (index, pointX) => {
+    const point = history[index];
+    clip?.setAttribute('width', pointX.toFixed(1));
+    crosshair?.setAttribute('x1', pointX.toFixed(1));
+    crosshair?.setAttribute('x2', pointX.toFixed(1));
+    crosshair?.classList.add('visible');
+    const rows = keys.map((key) => {
+      const value = Number(point[key]);
+      const series = panel.querySelector(`[data-featured-series="${key}"]`);
+      const label = series?.querySelector('b')?.textContent || key;
+      const display = series?.querySelector('[data-featured-value]');
+      if (display) display.textContent = `${Math.round(value)}%`;
+      markers[key]?.setAttribute('cx', pointX.toFixed(1));
+      markers[key]?.setAttribute('cy', y(value).toFixed(1));
+      markers[key]?.classList.add('scrubbing');
+      return `<span><i style="--series-color:${colors[key]}"></i><b>${escapeHtml(label)}</b><strong>${Math.round(value)}%</strong></span>`;
+    }).join('');
+    const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric' }).format(new Date(Number(point.time) * 1000));
+    tooltip.innerHTML = `<time>${date}</time>${rows}`;
+    tooltip.classList.add('visible');
+    tooltip.setAttribute('aria-hidden', 'false');
+    const svgRect = svg.getBoundingClientRect();
+    const left = svg.offsetLeft + pointX / 440 * svgRect.width;
+    tooltip.style.left = `${Math.max(4, Math.min(panel.clientWidth - 148, left + (pointX > 255 ? -152 : 10)))}px`;
+  };
+  const restore = () => {
+    clip?.setAttribute('width', '392');
+    crosshair?.classList.remove('visible');
+    tooltip.classList.remove('visible');
+    tooltip.setAttribute('aria-hidden', 'true');
+    const latest = history.at(-1);
+    keys.forEach((key) => {
+      const display = panel.querySelector(`[data-featured-series="${key}"] [data-featured-value]`);
+      if (display) display.textContent = `${Math.round(Number(latest[key]))}%`;
+      markers[key]?.setAttribute('cx', '392');
+      markers[key]?.setAttribute('cy', y(Number(latest[key])).toFixed(1));
+      markers[key]?.classList.remove('scrubbing');
+    });
+  };
+  svg.addEventListener('pointermove', (event) => {
+    const rect = svg.getBoundingClientRect();
+    const pointX = Math.max(0, Math.min(392, (event.clientX - rect.left) / rect.width * 440));
+    const index = Math.max(0, Math.min(history.length - 1, Math.round(pointX / 392 * (history.length - 1))));
+    setPoint(index, index / Math.max(1, history.length - 1) * 392);
+  });
+  svg.addEventListener('pointerleave', restore);
+}
+
 function render(preserveScroll = true) {
   const y = preserveScroll ? window.scrollY : 0;
   destroyEventChart();
@@ -762,6 +866,7 @@ function render(preserveScroll = true) {
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
+  setupFeaturedChart();
   const chartElement = document.querySelector('[data-probability-chart]');
   if (chartElement) {
     try { destroyEventChart = mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]')); }

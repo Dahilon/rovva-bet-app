@@ -1,6 +1,7 @@
 import './style.css';
 import { eventById, events, outcomeLabel, shelves } from './data.js';
 import { translate } from './i18n.js';
+import { mountProbabilityChart } from './eventChart.js';
 
 const app = document.querySelector('#app');
 const safeJson = (key, fallback) => {
@@ -12,19 +13,22 @@ const state = {
   locale: localStorage.getItem('rovva-locale') || 'en',
   selected: Array.isArray(savedTicket) ? savedTicket.slice(-1) : [],
   focusedMarket: null,
-  stake: Number(localStorage.getItem('rovva-stake')) || 100,
+  stake: Math.max(0, Number(localStorage.getItem('rovva-stake')) || 0),
   featuredIndex: 0,
   featuredDirection: null,
   menuOpen: false,
   settingsPanel: 'main',
   sportsFilter: 'live',
   expandedSports: [],
+  eventTab: 'overview',
+  chartRange: '1D',
   toast: '',
   online: navigator.onLine,
 };
 
 let railObserver;
 let toastTimer;
+let destroyEventChart = () => {};
 
 const navItems = [
   ['/', 'Home'],
@@ -177,6 +181,7 @@ function featuredTemplate() {
   const eventStatus = event.status === 'live' ? `${t('Live')} · ${event.startsAt.replace('Live · ', '')}` : event.startsAt;
   return `<section class="featured-wrap" aria-label="Featured match">
     <article class="featured-match ${state.featuredDirection ? `slide-${state.featuredDirection}` : ''}">
+      <a class="featured-hit-area" href="/event/${event.id}" data-link data-open-event="${event.id}" aria-label="${escapeHtml(`Open ${event.home} vs ${event.away}`)}"></a>
       <div class="featured-head">
         <div><span>${escapeHtml(event.league)} · ${escapeHtml(eventStatus)}</span><h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1></div>
         <div><button type="button" data-featured-previous aria-label="${t('Previous')}">‹</button><button type="button" data-featured-next aria-label="${t('Next')}">›</button></div>
@@ -199,34 +204,58 @@ function featuredTemplate() {
 }
 
 function ticketTemplate() {
-  if (!state.selected.length) {
-    return `<button class="build-ticket" type="button" data-ticket-empty><span>✦</span>${t('Build a ticket')}</button>`;
-  }
-
-  const combined = state.selected.reduce((total, selection) => total * Number(selection.odds), 1);
+  const activeSelection = state.selected[state.selected.length - 1] || null;
+  const routeEventId = currentPath().match(/^\/event\/([^/]+)/)?.[1];
+  const contextEvent = activeSelection ? eventById(activeSelection.eventId) : eventById(routeEventId);
+  const matchupHome = activeSelection?.home || contextEvent?.home || t('Current event');
+  const matchupAway = activeSelection?.away || contextEvent?.away || t('Market');
+  const selectedName = activeSelection?.outcome === 'home'
+    ? matchupHome
+    : activeSelection?.outcome === 'away'
+      ? matchupAway
+      : activeSelection?.outcome === 'draw'
+        ? t('Draw')
+        : t('Match result');
+  const selectedBadge = activeSelection?.outcome === 'draw' ? 'X' : selectedName.charAt(0);
+  const combined = activeSelection ? Number(activeSelection.odds) : 0;
+  const quickOdds = contextEvent
+    ? `<div class="ticket-live-market"><span>${t('Match result')}</span><div>${['home', 'draw', 'away'].map((outcome) => {
+      const selected = activeSelection?.eventId === contextEvent.id && activeSelection?.outcome === outcome;
+      const label = outcome === 'home' ? contextEvent.home : outcome === 'away' ? contextEvent.away : t('Draw');
+      return `<button class="${selected ? 'selected' : ''}" type="button" data-select-event="${contextEvent.id}" data-outcome="${outcome}" aria-pressed="${selected}"><small>${escapeHtml(label)}</small><strong>${Number(contextEvent.odds[outcome]).toFixed(2)}x</strong></button>`;
+    }).join('')}</div></div>`
+    : '';
   return `<section class="ticket-card" aria-labelledby="ticket-heading">
-    <div class="ticket-head"><div><span>${t('Selections')}</span><h2 id="ticket-heading">${t('Your demo ticket')}</h2></div><button type="button" data-clear-ticket>${t('Clear')}</button></div>
-    <div class="ticket-selections">${state.selected.map((selection) => `<div class="ticket-selection"><div><strong>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</strong><span>${t(outcomeLabel(selection.outcome))} · <b>${selection.odds}</b></span></div><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove ${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}">×</button></div>`).join('')}</div>
-    <label class="stake-label" for="stake">${t('Stake')}</label>
-    <div class="stake-control"><span>ETB</span><input id="stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" /></div>
-    <div class="ticket-total"><span>${t('Decimal odds')}</span><strong>${combined.toFixed(2)}</strong></div>
-    <div class="ticket-total return"><span>${t('Potential return')}</span><strong>${currency(state.stake * combined)}</strong></div>
-    <button class="place-demo" type="button" data-place-demo>${t('Place demo bet')}</button>
+    <div class="ticket-market-head">
+      <span class="team-badge ${activeSelection?.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selectedBadge)}</span>
+      <div><small>${escapeHtml(matchupHome)} vs ${escapeHtml(matchupAway)}</small><h2 id="ticket-heading">${escapeHtml(selectedName)}</h2></div>
+      ${activeSelection ? `<button type="button" data-clear-ticket>${t('Clear')}</button>` : ''}
+    </div>
+    ${quickOdds}
+    ${activeSelection
+      ? `<div class="ticket-selections">${state.selected.map((selection) => `<div class="ticket-selection"><div><strong>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</strong><span>${t(outcomeLabel(selection.outcome))} · <b>${Number(selection.odds).toFixed(2)}x</b></span></div><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove ${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}">×</button></div>`).join('')}</div>`
+      : `<div class="ticket-empty-state"><strong>${t('No selection yet')}</strong><span>${t('Choose an outcome from this market.')}</span></div>`}
+    <section class="ticket-amount-section ${activeSelection ? '' : 'disabled'}">
+      <div class="ticket-amount-head"><label for="stake">${t('Stake')}</label><div><span>ETB</span><input id="stake" data-stake type="number" min="0" step="1" value="${activeSelection ? state.stake : 0}" inputmode="decimal" ${activeSelection ? '' : 'disabled'} aria-label="Stake in ETB" /></div></div>
+      <div class="ticket-quick-stake">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}" ${activeSelection ? '' : 'disabled'}>+${amount}</button>`).join('')}</div>
+    </section>
+    <div class="ticket-return-panel"><span><b>${t('Potential return')}</b><small>${t('Decimal odds')} ${activeSelection ? `${combined.toFixed(2)}x` : '—'}</small></span><strong data-ticket-return>${activeSelection ? currency(state.stake * combined) : 'ETB 0.00'}</strong></div>
+    <button class="place-demo" type="button" data-place-demo ${activeSelection ? '' : 'disabled'}>${activeSelection ? t('Place demo bet') : t('Select an outcome')}</button>
     <small>${t('Simulation only. No real-money wagering is available.')}</small>
   </section>`;
 }
 
 function railTemplate({ showTicket = true } = {}) {
-  return `<aside class="rail-column" aria-label="Match tools"><div class="rail-sticky" data-rail>
+  return `<aside class="rail-column" aria-label="Match tools"><div class="rail-sticky ${showTicket ? 'bet-slip-rail' : 'discovery-rail'}" data-rail>
     ${showTicket ? ticketTemplate() : ''}
-    <section class="mobile-promo"><span>Rovva on mobile</span><strong>${t('Keep every match within reach.')}</strong><button type="button" data-coming-soon>${t('Coming soon')} →</button><i>R</i></section>
+    ${showTicket ? '' : `<section class="mobile-promo"><span>Rovva on mobile</span><strong>${t('Keep every match within reach.')}</strong><button type="button" data-coming-soon>${t('Coming soon')} →</button><i>R</i></section>
     <section class="rail-card"><h2>${t('Popular leagues')}</h2>
       ${[['E', 'Ethiopia Premier League', 12], ['P', 'Premier League', 36], ['C', 'CAF Champions League', 18], ['L', 'La Liga', 22]].map(([icon, name, count], index) => `<a href="/football?league=${encodeURIComponent(name)}" data-link><span class="rail-icon i${index}">${icon}</span><b>${name}</b><em>${count} ›</em></a>`).join('')}
     </section>
     <section class="rail-card trending"><h2>${t('Trending matches')}</h2>
       ${['st-george-bunna', 'liverpool-chelsea', 'al-ahly-esperance', 'barcelona-sevilla'].map((id, index) => { const event = eventById(id); return `<a href="/event/${event.id}" data-link><span><b>${event.home} vs ${event.away}</b><small>${index === 2 ? t('Live') : t('Match result')}</small></span><em class="${index === 2 ? 'negative' : ''}">${event.odds.home}</em></a>`; }).join('')}
     </section>
-    <section class="demo-notice"><span>✦</span><p><strong>${t('Demo environment')}</strong>${t('Prices and markets are simulated while Rovva is in product testing.')}</p></section>
+    <section class="demo-notice"><span>✦</span><p><strong>${t('Demo environment')}</strong>${t('Prices and markets are simulated while Rovva is in product testing.')}</p></section>`}
   </div></aside>`;
 }
 
@@ -371,23 +400,32 @@ function sportsEventTemplate(event) {
 function sportsTicketTemplate(filteredEvents) {
   const combined = state.selected.reduce((total, selection) => total * Number(selection.odds), 1);
   const focusedEvent = state.focusedMarket ? eventById(state.focusedMarket.eventId) : filteredEvents[0];
+  const focusedSelection = focusedEvent ? state.selected.find((selection) => selection.eventId === focusedEvent.id) : null;
+  const focusedName = focusedSelection?.outcome === 'home'
+    ? focusedEvent?.home
+    : focusedSelection?.outcome === 'away'
+      ? focusedEvent?.away
+      : focusedSelection?.outcome === 'draw'
+        ? t('Draw')
+        : t('Match result');
+  const focusedBadge = focusedSelection?.outcome === 'draw' ? 'X' : (focusedName || focusedEvent?.home || '+').charAt(0);
   const marketOption = (key) => {
     const selected = state.focusedMarket?.eventId === focusedEvent?.id && state.focusedMarket?.outcome === key;
-    return focusedEvent ? `<button class="sports-slip-odd ${selected ? 'selected' : ''}" type="button" data-select-event="${focusedEvent.id}" data-outcome="${key}" aria-pressed="${selected}"><span>${t(outcomeLabel(key))}</span><strong>${focusedEvent.odds[key]}</strong></button>` : '';
+    return focusedEvent ? `<button class="sports-slip-odd ${selected ? 'selected' : ''}" type="button" data-select-event="${focusedEvent.id}" data-outcome="${key}" aria-pressed="${selected}"><span>${t(outcomeLabel(key))}</span><strong>${Number(focusedEvent.odds[key]).toFixed(2)}x</strong></button>` : '';
   };
   return `<aside class="sports-bet-column" aria-label="${t('Demo bet ticket')}">
     <section class="sports-bet-slip">
-      ${focusedEvent ? `<div class="sports-slip-event"><span class="team-badge">${escapeHtml(focusedEvent.home.charAt(0))}</span><div><small>${escapeHtml(focusedEvent.home)} vs ${escapeHtml(focusedEvent.away)}</small><strong>${t('Match result')}</strong></div></div><div class="sports-slip-odds">${marketOption('home')}${marketOption('draw')}${marketOption('away')}</div>` : `<div class="sports-slip-empty"><span>＋</span><div><strong>${t('No market selected')}</strong><small>${t('Choose a category with available events')}</small></div></div>`}
+      ${focusedEvent ? `<div class="sports-slip-event"><span class="team-badge ${focusedSelection?.outcome === 'away' ? 'alt' : ''}">${escapeHtml(focusedBadge)}</span><div><small>${escapeHtml(focusedEvent.home)} vs ${escapeHtml(focusedEvent.away)}</small><strong>${escapeHtml(focusedName)}</strong></div></div><div class="sports-slip-odds">${marketOption('home')}${marketOption('draw')}${marketOption('away')}</div>` : `<div class="sports-slip-empty"><span>＋</span><div><strong>${t('No market selected')}</strong><small>${t('Choose a category with available events')}</small></div></div>`}
       <div class="sports-slip-section">
         <div class="sports-slip-label"><strong>${t('Selections')}</strong><span>${state.selected.length}</span></div>
-        ${state.selected.length ? `<div class="sports-slip-selections">${state.selected.map((selection) => `<div><span><b>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</b><small>${t(outcomeLabel(selection.outcome))}</small></span><strong>${selection.odds}</strong><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove selection">×</button></div>`).join('')}</div>` : ''}
+        ${state.selected.length ? `<div class="sports-slip-selections">${state.selected.map((selection) => `<div><span><b>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</b><small>${t(outcomeLabel(selection.outcome))}</small></span><strong>${Number(selection.odds).toFixed(2)}x</strong><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove selection">×</button></div>`).join('')}</div>` : ''}
       </div>
       <div class="sports-slip-section sports-stake-section">
         <label for="sports-stake">${t('Stake')}</label>
         <div class="sports-stake-value"><span>ETB</span><input id="sports-stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" /></div>
         <div class="sports-stake-quick"><button type="button" data-add-stake="25">+25</button><button type="button" data-add-stake="50">+50</button><button type="button" data-add-stake="100">+100</button></div>
       </div>
-      <div class="sports-slip-summary"><span><small>${t('Decimal odds')}</small><b>${state.selected.length ? combined.toFixed(2) : '—'}</b></span><span><small>${t('Potential return')}</small><strong>${state.selected.length ? currency(state.stake * combined) : 'ETB 0.00'}</strong></span></div>
+      <div class="sports-slip-summary"><span><small>${t('Decimal odds')}</small><b>${state.selected.length ? `${combined.toFixed(2)}x` : '—'}</b></span><span><small>${t('Potential return')}</small><strong>${state.selected.length ? currency(state.stake * combined) : 'ETB 0.00'}</strong></span></div>
       <a class="sports-login-to-bet ${state.selected.length ? '' : 'disabled'}" href="/login" data-link>${t('Log in to place demo bet')}</a>
       <p>${t('Simulation only. No real-money wagering is available.')}</p>
     </section>
@@ -416,16 +454,134 @@ function searchTemplate() {
   return `<main id="main-content" class="shell-width simple-page"><div class="page-title"><span>${t('Search results')}</span><h1>${query ? `“${escapeHtml(query)}”` : t('Search matches, teams, leagues')}</h1><p>${result.length} results from synthetic demo data</p></div><div class="result-grid">${result.length ? result.map(eventCardTemplate).join('') : `<div class="empty-state"><h2>${t('No matches found')}</h2><p>Try a team, league, or country name.</p><a href="/" data-link>${t('Back to home')}</a></div>`}</div></main>`;
 }
 
+function eventSeed(id) {
+  return [...id].reduce((total, character, index) => total + character.charCodeAt(0) * (index + 7), 0);
+}
+
+function eventProbabilities(event) {
+  const raw = ['home', 'draw', 'away'].map((key) => 1 / Number(event.odds[key]));
+  const total = raw.reduce((sum, value) => sum + value, 0);
+  return raw.map((value) => value / total * 100);
+}
+
+function demoProbabilityHistory(event) {
+  const seed = eventSeed(event.id);
+  const current = eventProbabilities(event);
+  const pointCount = 721;
+  const stepSeconds = 60 * 60;
+  const endTime = Math.floor(Date.now() / 3600000) * 3600;
+  return Array.from({ length: pointCount }, (_, index) => {
+    const progress = index / (pointCount - 1);
+    const distance = 1 - progress;
+    const raw = current.map((value, series) => {
+      const longWave = Math.sin(index * (.19 + series * .025) + seed * .013 + series * 1.8) * (4.5 + series * 1.2);
+      const shortWave = Math.cos(index * (.47 + series * .04) + seed * .007) * (1.4 + series * .45);
+      const openingBias = (((seed >> (series + 1)) % 15) - 7) * distance;
+      return Math.max(3, value + (longWave + shortWave) * distance + openingBias * distance);
+    });
+    const total = raw.reduce((sum, value) => sum + value, 0);
+    const normalized = raw.map((value) => value / total * 100);
+    return {
+      time: endTime - (pointCount - 1 - index) * stepSeconds,
+      home: Number(normalized[0].toFixed(2)),
+      draw: Number(normalized[1].toFixed(2)),
+      away: Number(normalized[2].toFixed(2)),
+    };
+  });
+}
+
+function eventChartTemplate(event) {
+  const hasVerifiedHistory = Array.isArray(event.probabilityHistory) && event.probabilityHistory.length > 1;
+  const allHistory = hasVerifiedHistory ? event.probabilityHistory : demoProbabilityHistory(event);
+  const rangeSeconds = { '1D': 86400, '1W': 604800, '1M': 2592000 }[state.chartRange];
+  const latestTime = allHistory.at(-1)?.time;
+  const chartDate = latestTime ? new Intl.DateTimeFormat(state.locale === 'am' ? 'am-ET' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(latestTime * 1000)) : '';
+  const history = rangeSeconds && latestTime ? allHistory.filter((point) => point.time >= latestTime - rangeSeconds) : allHistory;
+  const current = eventProbabilities(event);
+  const labels = [[event.home, current[0], 'home', '#f3bd31'], [t('Draw'), current[1], 'draw', '#8f9aad'], [event.away, current[2], 'away', '#ef4765']]
+    .map(([name, value, key, color]) => `<div><i style="--series:${color}"></i><span>${escapeHtml(name)}</span><strong data-chart-value="${key}">${Math.round(value)}%</strong></div>`).join('');
+  return `<section class="event-chart-card ${event.status === 'live' ? 'is-live' : ''}" aria-labelledby="odds-movement-title">
+    <div class="event-section-head"><div><span>${hasVerifiedHistory ? escapeHtml(event.historySource || 'Verified odds feed') : 'Demo price history'}</span><h2 id="odds-movement-title">${event.status === 'live' ? t('Live odds movement') : t('Win probability movement')}</h2></div><div class="chart-ranges" aria-label="Chart range">${['1D', '1W', '1M', 'ALL'].map((range) => `<button class="${state.chartRange === range ? 'active' : ''}" type="button" data-chart-range="${range}">${range === 'ALL' ? t('All') : range}</button>`).join('')}</div></div>
+    <div class="chart-legend">${labels}</div>
+    <div class="event-chart" data-probability-chart data-event-id="${event.id}" data-history='${escapeHtml(JSON.stringify(history))}' aria-label="${hasVerifiedHistory ? 'Verified' : 'Synthetic demo'} implied probability history for ${escapeHtml(event.home)}, draw and ${escapeHtml(event.away)}"></div>
+    <div class="event-chart-date"><span aria-hidden="true">◷</span><time datetime="${new Date(latestTime * 1000).toISOString()}">${escapeHtml(chartDate)}</time></div>
+    <p>${hasVerifiedHistory ? `Interactive chart rendered with TradingView Lightweight Charts. Source: ${escapeHtml(event.historySource || 'verified odds feed')}.` : 'Synthetic demo history for interface testing only. It is not provider or live market data.'}</p>
+  </section>`;
+}
+
+function eventMarketTemplate(event) {
+  const probabilities = eventProbabilities(event);
+  const rows = [
+    ['home', event.home, probabilities[0]],
+    ['draw', t('Draw'), probabilities[1]],
+    ['away', event.away, probabilities[2]],
+  ];
+  return `<section class="event-market-board ${event.status === 'live' ? 'is-live' : ''}" aria-label="${t('Match result')}">${rows.map(([key, label, probability]) => {
+    const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
+    return `<div class="event-market-row outcome-${key}"><span class="event-outcome-mark ${key}">${key === 'draw' ? 'X' : escapeHtml(label.charAt(0))}</span><strong>${escapeHtml(label)}</strong><b>${Math.round(probability)}%</b><em>${Number(event.odds[key]).toFixed(2)}x</em><button class="${selected ? 'selected' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}">${escapeHtml(label)} ${Number(event.odds[key]).toFixed(2)}</button></div>`;
+  }).join('')}</section>`;
+}
+
+function eventStats(event) {
+  const seed = eventSeed(event.id);
+  return [
+    ['Possession', 44 + seed % 13, 0],
+    ['Shots', 6 + seed % 8, 5 + (seed >> 2) % 8],
+    ['Shots on target', 2 + seed % 5, 1 + (seed >> 3) % 5],
+    ['Corners', 2 + (seed >> 1) % 7, 2 + (seed >> 4) % 7],
+  ].map(([label, home, away]) => [label, home, away || (100 - home)]);
+}
+
+function eventCenterTemplate(event) {
+  const stats = eventStats(event);
+  const seed = eventSeed(event.id);
+  const timeline = event.status === 'live'
+    ? [[event.startsAt.replace('Live · ', ''), 'Match is live'], ['45′', 'Second half started'], [`${18 + seed % 20}′`, `${event.home} attacking spell`], ['0′', 'Kickoff']]
+    : [['Now', 'Market prices updated'], ['Earlier', `${event.home} and ${event.away} confirmed for this fixture`], ['Opening', 'Synthetic market opened']];
+  const overview = `<div class="event-overview-grid"><div class="event-stat-list">${stats.map(([label, home, away], index) => {
+    const total = Number(home) + Number(away);
+    const homeWidth = label === 'Possession' ? Number(home) : Number(home) / total * 100;
+    return `<div class="event-stat"><span><b>${home}${index ? '' : '%'}</b>${label}<b>${away}${index ? '' : '%'}</b></span><i><em style="width:${homeWidth}%"></em></i></div>`;
+  }).join('')}</div><div class="event-form"><span>${t('Match context')}</span><h3>${event.status === 'live' ? t('Live match center') : t('Pre-match overview')}</h3><p>${event.status === 'live' ? 'Score, timing and statistics are synthetic placeholders for the future licensed data feed.' : `Kickoff is listed as ${escapeHtml(event.startsAt)}. Prices and team information are synthetic for product testing.`}</p><div><span>${escapeHtml(event.country)}</span><span>${event.markets} ${t('markets')}</span><span>1X2</span></div></div></div>`;
+  const timelinePanel = `<div class="event-timeline">${timeline.map(([time, text], index) => `<div><time>${escapeHtml(time)}</time><i class="${index === 0 ? 'active' : ''}"></i><span>${escapeHtml(text)}</span></div>`).join('')}</div>`;
+  const statsPanel = `<div class="event-stats-table"><div><span>Team</span><span>Form</span><span>Rating</span></div><div><strong>${escapeHtml(event.home)}</strong><span class="form-dots"><i class="win"></i><i class="win"></i><i></i><i class="loss"></i><i class="win"></i></span><b>${(6.5 + seed % 20 / 10).toFixed(1)}</b></div><div><strong>${escapeHtml(event.away)}</strong><span class="form-dots"><i></i><i class="win"></i><i class="loss"></i><i class="win"></i><i></i></span><b>${(6.3 + (seed >> 2) % 20 / 10).toFixed(1)}</b></div></div>`;
+  const content = state.eventTab === 'timeline' ? timelinePanel : state.eventTab === 'stats' ? statsPanel : overview;
+  return `<section class="event-center-card"><div class="event-tabs" role="tablist">${[['overview', 'Overview'], ['timeline', 'Timeline'], ['stats', 'Stats']].map(([id, label]) => `<button class="${state.eventTab === id ? 'active' : ''}" type="button" data-event-tab="${id}" role="tab" aria-selected="${state.eventTab === id}">${t(label)}</button>`).join('')}</div><div class="event-tab-content">${content}</div></section>`;
+}
+
+function moreMarketsTemplate(event) {
+  const home = Number(event.odds.home);
+  const away = Number(event.odds.away);
+  const markets = [
+    ['Double chance', [['Home or draw', Math.max(1.18, home * .68)], ['Away or draw', Math.max(1.22, away * .64)]]],
+    ['Total goals 2.5', [['Over', 1.82 + eventSeed(event.id) % 16 / 100], ['Under', 1.84 + eventSeed(event.id) % 13 / 100]]],
+    ['Both teams to score', [['Yes', 1.72 + eventSeed(event.id) % 20 / 100], ['No', 1.86 + eventSeed(event.id) % 18 / 100]]],
+  ];
+  return `<section class="more-markets-card"><div class="event-section-head"><div><span>${event.markets} ${t('available markets')}</span><h2>${t('More markets')}</h2></div></div><div class="more-market-list">${markets.map(([title, options]) => `<div><strong>${t(title)}</strong><span>${options.map(([label, odds]) => `<button type="button" data-extra-market><span>${t(label)}</span><b>${odds.toFixed(2)}</b></button>`).join('')}</span></div>`).join('')}</div></section>`;
+}
+
 function eventTemplate(id) {
   const event = eventById(id);
   if (!event) return notFoundTemplate();
-  return `<main id="main-content" class="shell-width simple-page"><div class="event-layout"><section class="event-detail">
-    <a class="back-link" href="/" data-link>← ${t('Back to home')}</a>
-    <span class="event-league">${escapeHtml(event.league)} · ${escapeHtml(event.startsAt)}</span>
-    <h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1>
-    ${event.score ? `<div class="event-score"><strong>${event.score}</strong><span>${t('Live')} · synthetic score</span></div>` : ''}
-    <div class="market-panel"><div><h2>${t('Match result')}</h2><span>${t('Fixed demo odds')}</span></div><div class="event-odds">${oddsButton(event, 'home')}${oddsButton(event, 'draw')}${oddsButton(event, 'away')}</div></div>
-    <div class="event-placeholder"><div><span>01</span><h2>Match center</h2><p>Licensed scores, timelines and statistics will enter through the future data-provider boundary.</p></div><div><span>02</span><h2>More markets</h2><p>This prototype intentionally keeps one deterministic 1X2 market per event.</p></div></div>
+  const scoreParts = event.score?.split('–') || [];
+  return `<main id="main-content" class="shell-width event-page"><div class="event-layout"><section class="event-detail">
+    <section class="event-hero ${event.status === 'live' ? 'is-live' : 'is-scheduled'}">
+      <div class="event-hero-top">
+        <div class="event-breadcrumb"><a class="back-link" href="/sports/football" data-link><i aria-hidden="true">←</i><b>${t('Football')}</b></a><span>· ${escapeHtml(event.country)} · ${escapeHtml(event.league)}</span></div>
+        <div class="event-share-actions">
+          <button type="button" data-copy-event aria-label="Copy event link" title="Copy event link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></button>
+          <button type="button" data-share-event data-share-title="${escapeHtml(`${event.home} vs ${event.away}`)}" aria-label="Share event" title="Share event"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+        </div>
+      </div>
+      <h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1>
+      ${event.status === 'live' ? `<div class="live-scoreboard">
+        <div class="live-score-status"><i></i>${t('Live')} · ${escapeHtml(event.startsAt.replace('Live · ', ''))}</div>
+        <div class="live-score-row"><span class="live-team-mark">${escapeHtml(event.home.charAt(0))}</span><strong>${escapeHtml(event.home)}</strong><b>${escapeHtml(scoreParts[0] || '0')}</b></div>
+        <div class="live-score-row"><span class="live-team-mark away">${escapeHtml(event.away.charAt(0))}</span><strong>${escapeHtml(event.away)}</strong><b>${escapeHtml(scoreParts[1] || '0')}</b></div>
+      </div>` : `<div class="scheduled-event-time"><span aria-hidden="true">◷</span><time>${escapeHtml(event.startsAt)}</time></div>`}
+    </section>
+    ${eventChartTemplate(event)}
+    ${eventMarketTemplate(event)}
   </section>${railTemplate()}</div></main>`;
 }
 
@@ -512,12 +668,19 @@ function setupFeaturedAnimation() {
 
 function render(preserveScroll = true) {
   const y = preserveScroll ? window.scrollY : 0;
+  destroyEventChart();
+  destroyEventChart = () => {};
   document.documentElement.lang = state.locale === 'am' ? 'am' : 'en';
   document.title = `Rovva — ${currentPath() === '/' ? 'Football, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
   app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${state.selected.length ? `<button class="mobile-ticket" type="button" data-mobile-ticket>✦ ${state.selected.length}</button>` : ''}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}`;
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
+  const chartElement = document.querySelector('[data-probability-chart]');
+  if (chartElement) {
+    try { destroyEventChart = mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]')); }
+    catch { chartElement.replaceChildren(); chartElement.classList.add('failed'); }
+  }
   document.querySelector('[data-header]')?.classList.toggle('scrolled', y > 4);
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
@@ -526,6 +689,11 @@ app.addEventListener('click', (event) => {
   const link = event.target.closest('[data-link]');
   if (link && link.origin === window.location.origin) {
     event.preventDefault();
+    if (link.hasAttribute('data-open-event')) {
+      state.selected = [];
+      state.focusedMarket = null;
+      persistTicket();
+    }
     navigate(`${link.pathname}${link.search}${link.hash}`);
     return;
   }
@@ -534,6 +702,12 @@ app.addEventListener('click', (event) => {
   if (menu) { state.menuOpen = !state.menuOpen; state.settingsPanel = 'main'; render(); return; }
   if (event.target.closest('[data-settings-odds]')) { state.settingsPanel = 'odds'; render(); return; }
   if (event.target.closest('[data-settings-back], [data-decimal-format]')) { state.settingsPanel = 'main'; render(); return; }
+
+  const chartRange = event.target.closest('[data-chart-range]');
+  if (chartRange) { state.chartRange = chartRange.dataset.chartRange; render(); return; }
+
+  const eventTab = event.target.closest('[data-event-tab]');
+  if (eventTab) { state.eventTab = eventTab.dataset.eventTab; render(); return; }
 
   const featuredControl = event.target.closest('[data-featured-previous], [data-featured-next], [data-featured-index]');
   if (featuredControl) {
@@ -559,6 +733,7 @@ app.addEventListener('click', (event) => {
     if (!match) return;
     const outcome = select.dataset.outcome;
     if (['/', '/ethiopia', '/popular'].includes(currentPath())) {
+      state.stake = 0;
       state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
       state.focusedMarket = { eventId: match.id, outcome };
       persistTicket();
@@ -574,6 +749,7 @@ app.addEventListener('click', (event) => {
     } else if (sameSelection) {
       state.focusedMarket = { eventId: match.id, outcome };
     } else {
+      if (!state.selected.length) state.stake = 0;
       const selection = { eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away };
       state.selected = [selection];
       state.focusedMarket = { eventId: match.id, outcome };
@@ -605,6 +781,23 @@ app.addEventListener('click', (event) => {
   }
   if (event.target.closest('[data-clear-ticket]')) { state.selected = []; state.focusedMarket = null; persistTicket(); render(); return; }
   if (event.target.closest('[data-ticket-empty]')) { showToast('Choose any decimal odds button to start a demo ticket.'); return; }
+  if (event.target.closest('[data-extra-market]')) {
+    showToast('Additional demo markets will become selectable when the event-market data feed is connected.');
+    return;
+  }
+  if (event.target.closest('[data-copy-event]')) {
+    navigator.clipboard.writeText(window.location.href)
+      .then(() => showToast('Event link copied.'))
+      .catch(() => showToast('Could not copy the event link.'));
+    return;
+  }
+  const shareEvent = event.target.closest('[data-share-event]');
+  if (shareEvent) {
+    const shareData = { title: shareEvent.dataset.shareTitle || 'Rovva event', url: window.location.href };
+    if (navigator.share) navigator.share(shareData).catch(() => {});
+    else navigator.clipboard.writeText(window.location.href).then(() => showToast('Event link copied.')).catch(() => showToast('Could not share this event.'));
+    return;
+  }
   if (event.target.closest('[data-coming-soon]')) { showToast('The mobile application is planned after the web simulation is validated.'); return; }
   if (event.target.closest('[data-mobile-ticket]')) { document.querySelector('.ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
 
@@ -643,7 +836,7 @@ app.addEventListener('input', (event) => {
     persistTicket();
     const card = event.target.closest('.ticket-card');
     const combined = state.selected.reduce((total, selection) => total * Number(selection.odds), 1);
-    if (card) card.querySelector('.ticket-total.return strong').textContent = currency(state.stake * combined);
+    if (card) card.querySelector('[data-ticket-return]').textContent = currency(state.stake * combined);
     const sportsSlip = event.target.closest('.sports-bet-slip');
     if (sportsSlip && state.selected.length) sportsSlip.querySelector('.sports-slip-summary span:last-child strong').textContent = currency(state.stake * combined);
   }

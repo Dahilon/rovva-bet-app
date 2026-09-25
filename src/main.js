@@ -48,13 +48,19 @@ const activePath = (path) => {
   return current.startsWith(path);
 };
 
-function syncSportsFilterFromRoute(path = currentPath()) {
-  if (path === '/sports/live' || path === '/live' || path === '/sports') {
-    state.sportsFilter = 'live';
+function syncSportsFilterFromRoute(path = `${currentPath()}${window.location.search}`) {
+  const url = new URL(path, window.location.origin);
+  const route = url.pathname;
+  const league = url.searchParams.get('league');
+  if (route === '/sports/live' || route === '/live' || route === '/sports') {
+    const category = url.searchParams.get('category');
+    const supportedCategory = ['football', 'basketball', 'boxing', 'cricket'].includes(category);
+    state.sportsFilter = route === '/sports' && supportedCategory ? category : 'live';
     state.focusedMarket = null;
   }
-  if (path === '/sports/football' || path === '/football') {
-    state.sportsFilter = 'football';
+  if (route === '/sports/football' || route === '/football') {
+    const supportedLeague = ['ethiopia-premier-league', 'caf-champions-league', 'premier-league', 'la-liga'].includes(league);
+    state.sportsFilter = supportedLeague ? league : 'football';
     state.focusedMarket = null;
   }
 }
@@ -68,7 +74,7 @@ function navigate(path, { replace = false } = {}) {
   state.menuOpen = false;
   state.settingsPanel = 'main';
   window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
-  syncSportsFilterFromRoute(new URL(path, window.location.origin).pathname);
+  syncSportsFilterFromRoute(path);
   render(false);
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -87,7 +93,7 @@ function headerTemplate() {
   return `
     <header class="site-header" data-header>
       <div class="header-primary shell-width">
-        <a class="brand" href="/" data-link aria-label="Rovva home"><span class="brand-mark">R</span><span>Rovva</span></a>
+        <a class="brand" href="/" data-link aria-label="Rovva home"><span>Rovva</span></a>
         <form class="search" data-search-form role="search">
           <span aria-hidden="true">⌕</span>
           <input name="q" aria-label="${t('Search matches, teams, leagues')}" placeholder="${t('Search matches, teams, leagues')}" autocomplete="off" />
@@ -154,7 +160,7 @@ function eventCardTemplate(event) {
       <div><span class="team-badge">${escapeHtml(event.home.charAt(0))}</span><span>${escapeHtml(event.home)}</span>${oddsButton(event, 'home', true)}</div>
       <div><span class="team-badge alt">${escapeHtml(event.away.charAt(0))}</span><span>${escapeHtml(event.away)}</span>${oddsButton(event, 'away', true)}</div>
     </div>
-    <div class="card-footer"><span class="market-icon">◫</span><span>${event.markets} ${t('markets')}</span><span>${t('Fixed demo odds')}</span></div>
+    <div class="card-footer"><span>${t('Fixed demo odds')}</span></div>
   </article>`;
 }
 
@@ -170,6 +176,31 @@ function shelfTemplate(shelf) {
       </div>
     </div>
     <div class="shelf-track" data-shelf="${shelf.id}">${shelfEvents.map(eventCardTemplate).join('')}</div>
+  </section>`;
+}
+
+function footballHubTemplate() {
+  const hubEvents = ['simba-pirates', 'city-arsenal', 'al-ahly-esperance', 'liverpool-chelsea', 'st-george-bunna', 'barcelona-sevilla'].map(eventById).filter(Boolean);
+  return `<section class="football-hub" aria-labelledby="football-hub-title">
+    <div class="football-hub-copy">
+      <span>Rovva Football Hub</span>
+      <h2 id="football-hub-title"><i aria-hidden="true">⚽</i> Football, all in one place.</h2>
+      <p>African competitions, local fixtures and major leagues—organized around the matches you can bet on.</p>
+      <a class="football-hub-cta" href="/sports/football" data-link>Explore football <b>→</b></a>
+    </div>
+    <div class="football-hub-events" aria-label="Featured football matches">
+      <div class="football-hub-events-head"><span>Featured matches</span><div class="football-hub-events-tools"><small>Fixed demo odds</small><div class="shelf-actions"><button type="button" data-shelf-back="football-hub" aria-label="Previous featured football match" disabled>‹</button><button type="button" data-shelf-forward="football-hub" aria-label="Next featured football match">›</button></div></div></div>
+      <div class="football-hub-preview-track" data-shelf="football-hub">${hubEvents.map((event) => `<article class="football-hub-market ${event.status === 'live' ? 'is-live' : ''}">
+        <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`Open ${event.home} vs ${event.away}`)}"></a>
+        <div class="card-meta"><span>${escapeHtml(event.startsAt)}</span><span>${escapeHtml(event.league)}</span></div>
+        <h3>${escapeHtml(event.home)} <span>vs</span> ${escapeHtml(event.away)}</h3>
+        <div class="football-hub-outcomes">
+          <div><span class="team-badge">${escapeHtml(event.home.charAt(0))}</span><span>${escapeHtml(event.home)}</span>${oddsButton(event, 'home', true)}</div>
+          <div><span class="team-badge alt">${escapeHtml(event.away.charAt(0))}</span><span>${escapeHtml(event.away)}</span>${oddsButton(event, 'away', true)}</div>
+        </div>
+        <div class="football-hub-market-foot"><span>${t('Fixed demo odds')}</span></div>
+      </article>`).join('')}</div>
+    </div>
   </section>`;
 }
 
@@ -196,8 +227,8 @@ function featuredTemplate() {
         </div>
         <div class="featured-team"><span class="away">${escapeHtml(event.away.charAt(0))}</span><strong>${escapeHtml(event.away)}</strong><small>${t('Away')}</small></div>
       </div>
-      <div class="featured-context"><span><b>1X2</b> ${t('Match result')}</span><span><b>${event.markets}</b> ${t('markets')}</span><span><b>Demo</b> Synthetic prices</span></div>
-      <div class="featured-foot"><span>${t('Match result')} · ${t('Fixed demo odds')}</span><a href="/event/${event.id}" data-link>${t('View all markets')} →</a></div>
+      <div class="featured-context"><span><b>1X2</b> ${t('Match result')}</span><span><b>Demo</b> Synthetic prices</span></div>
+      <div class="featured-foot"><span>${t('Match result')} · ${t('Fixed demo odds')}</span><a href="/event/${event.id}" data-link>${t('Open match')} →</a></div>
     </article>
     <div class="feature-dots" aria-label="Featured match ${state.featuredIndex + 1} of ${featuredEvents.length}">${featuredEvents.map((featuredEvent, index) => `<button class="${index === state.featuredIndex ? 'active' : ''}" type="button" data-featured-index="${index}" aria-label="Show ${escapeHtml(featuredEvent.home)} vs ${escapeHtml(featuredEvent.away)}"></button>`).join('')}</div>
   </section>`;
@@ -218,6 +249,7 @@ function ticketTemplate() {
         : t('Match result');
   const selectedBadge = activeSelection?.outcome === 'draw' ? 'X' : selectedName.charAt(0);
   const combined = activeSelection ? Number(activeSelection.odds) : 0;
+  const loginPath = `/login?returnTo=${encodeURIComponent(`${currentPath()}${window.location.search}`)}`;
   const quickOdds = contextEvent
     ? `<div class="ticket-live-market"><span>${t('Match result')}</span><div>${['home', 'draw', 'away'].map((outcome) => {
       const selected = activeSelection?.eventId === contextEvent.id && activeSelection?.outcome === outcome;
@@ -240,22 +272,56 @@ function ticketTemplate() {
       <div class="ticket-quick-stake">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}" ${activeSelection ? '' : 'disabled'}>+${amount}</button>`).join('')}</div>
     </section>
     <div class="ticket-return-panel"><span><b>${t('Potential return')}</b><small>${t('Decimal odds')} ${activeSelection ? `${combined.toFixed(2)}x` : '—'}</small></span><strong data-ticket-return>${activeSelection ? currency(state.stake * combined) : 'ETB 0.00'}</strong></div>
-    <button class="place-demo" type="button" data-place-demo ${activeSelection ? '' : 'disabled'}>${activeSelection ? t('Place demo bet') : t('Select an outcome')}</button>
+    ${activeSelection
+      ? `<a class="place-demo" href="${loginPath}" data-link>${t('Log in to place bet')}</a>`
+      : `<button class="place-demo" type="button" disabled>${t('Select an outcome')}</button>`}
     <small>${t('Simulation only. No real-money wagering is available.')}</small>
   </section>`;
+}
+
+/* Future league-level Home rail — intentionally retained for possible reuse.
+const popularLeagues = [
+  { id: 'ethiopia-premier-league', name: 'Ethiopia Premier League', league: 'Ethiopia Premier League' },
+  { id: 'premier-league', name: 'Premier League', league: 'Premier League' },
+  { id: 'caf-champions-league', name: 'CAF Champions League', league: 'CAF Champions League' },
+  { id: 'la-liga', name: 'La Liga', league: 'La Liga' },
+];
+
+function leagueLogoTemplate(id) {
+  if (id === 'ethiopia-premier-league') return `<svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#159447" d="M7 6h26v9H7z"/><path fill="#f2cf35" d="M7 15h26v10H7z"/><path fill="#d74343" d="M7 25h26v9H7z"/><circle cx="20" cy="20" r="6" fill="#2f62bb"/><path d="m20 15.5 1.1 3.2h3.4l-2.8 2 1.1 3.2-2.8-2-2.8 2 1.1-3.2-2.8-2h3.4z" fill="#f5d63c"/></svg>`;
+  if (id === 'premier-league') return `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M13 13.5c2.5-5 8.1-7.2 13.2-5.2l-2.7 3.1 4.8.4-1.6 4.5c2.8 2.4 4.3 5.8 4.3 9.7v6H12v-4.4c-2-1.4-3-3.4-3-5.8 0-3.4 1.5-6.2 4-8.3Z" fill="#6830a4"/><path d="M17 17.5c4-2.2 8.5.6 8.5 5.2 0 2.8-1.5 5-4 6.3v3h-5v-5.9h3.2c1.4 0 2.3-1 2.3-2.3 0-1.8-1.8-2.8-3.3-1.9L17 17.5Z" fill="#fff"/></svg>`;
+  if (id === 'caf-champions-league') return `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="#15191f" stroke="#efb627" stroke-width="2"/><path d="M20 8c2.7 2.8 4.2 5.4 4.3 7.8 4.8.9 6.9 3 6.3 6.2-2.8-1.1-5.2-1.2-7.3-.3-.8 4.8-2.4 8.2-4.9 10.3-2.2-3.2-3.2-6.4-3-9.6-3.7-1.8-5.7-4.3-6-7.5 3.4-.2 6.1.5 8.1 2.1.1-3.7.9-6.7 2.5-9Z" fill="#efb627"/><circle cx="20" cy="20" r="3.3" fill="#fff"/></svg>`;
+  return `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5a15 15 0 1 1-10.6 4.4" fill="none" stroke="#ee334e" stroke-width="4"/><path d="M9.4 9.4A15 15 0 0 1 20 5" fill="none" stroke="#ff9d22" stroke-width="4"/><path d="M5 20A15 15 0 0 1 9.4 9.4" fill="none" stroke="#f4dc35" stroke-width="4"/><path d="M9.4 30.6A15 15 0 0 1 5 20" fill="none" stroke="#3eb45a" stroke-width="4"/><path d="M20 35A15 15 0 0 1 9.4 30.6" fill="none" stroke="#2c83d5" stroke-width="4"/><circle cx="20" cy="20" r="7" fill="#f5f6f8"/><path d="m20 15 3 2.2-1.1 3.5h-3.8L17 17.2z" fill="#1c2028"/></svg>`;
+}
+
+function popularLeaguesTemplate() {
+  return `<section class="rail-card popular-leagues"><h2>${t('Popular leagues')}</h2>${popularLeagues.map(({ id, name, league }) => {
+    const totalMarkets = events.filter((event) => event.league === league).reduce((total, event) => total + Number(event.markets || 0), 0);
+    return `<a href="/sports/football?league=${id}" data-link><span class="popular-league-logo">${leagueLogoTemplate(id)}</span><span class="popular-league-copy"><small>${t('Football')}</small><b>${escapeHtml(name)}</b></span><em>${totalMarkets} ${t('markets')}</em><i aria-hidden="true">›</i></a>`;
+  }).join('')}</section>`;
+}
+*/
+
+const popularSports = [
+  { id: 'football', name: 'Football', icon: '⚽', markets: events.reduce((total, event) => total + Number(event.markets || 0), 0), href: '/sports/football' },
+  { id: 'basketball', name: 'Basketball', icon: '🏀', markets: 184, href: '/sports?category=basketball' },
+  { id: 'boxing', name: 'Boxing', icon: '🥊', markets: 27, href: '/sports?category=boxing' },
+  { id: 'cricket', name: 'Cricket', icon: '🏏', markets: 96, href: '/sports?category=cricket' },
+];
+
+function popularSportsTemplate() {
+  return `<section class="rail-card popular-sports"><h2>${t('Popular sports')}</h2>${popularSports.map(({ name, icon, markets, href }) => `<a href="${href}" data-link><span class="popular-sport-logo" aria-hidden="true">${icon}</span><b>${t(name)}</b><em>${markets} ${t('markets')}</em><i aria-hidden="true">›</i></a>`).join('')}</section>`;
 }
 
 function railTemplate({ showTicket = true } = {}) {
   return `<aside class="rail-column" aria-label="Match tools"><div class="rail-sticky ${showTicket ? 'bet-slip-rail' : 'discovery-rail'}" data-rail>
     ${showTicket ? ticketTemplate() : ''}
     ${showTicket ? '' : `<section class="mobile-promo"><span>Rovva on mobile</span><strong>${t('Keep every match within reach.')}</strong><button type="button" data-coming-soon>${t('Coming soon')} →</button><i>R</i></section>
-    <section class="rail-card"><h2>${t('Popular leagues')}</h2>
-      ${[['E', 'Ethiopia Premier League', 12], ['P', 'Premier League', 36], ['C', 'CAF Champions League', 18], ['L', 'La Liga', 22]].map(([icon, name, count], index) => `<a href="/football?league=${encodeURIComponent(name)}" data-link><span class="rail-icon i${index}">${icon}</span><b>${name}</b><em>${count} ›</em></a>`).join('')}
-    </section>
+    ${popularSportsTemplate()}
     <section class="rail-card trending"><h2>${t('Trending matches')}</h2>
-      ${['st-george-bunna', 'liverpool-chelsea', 'al-ahly-esperance', 'barcelona-sevilla'].map((id, index) => { const event = eventById(id); return `<a href="/event/${event.id}" data-link><span><b>${event.home} vs ${event.away}</b><small>${index === 2 ? t('Live') : t('Match result')}</small></span><em class="${index === 2 ? 'negative' : ''}">${event.odds.home}</em></a>`; }).join('')}
+      ${['st-george-bunna', 'liverpool-chelsea', 'al-ahly-esperance', 'barcelona-sevilla'].map((id, index) => { const event = eventById(id); return `<a href="/event/${event.id}" data-link><span><b>${event.home} vs ${event.away}</b><small>${index === 2 ? t('Live') : t('Match result')}</small></span><em class="${index === 2 ? 'negative' : ''}">${Number(event.odds.home).toFixed(2)}x</em><i aria-hidden="true">›</i></a>`; }).join('')}
     </section>
-    <section class="demo-notice"><span>✦</span><p><strong>${t('Demo environment')}</strong>${t('Prices and markets are simulated while Rovva is in product testing.')}</p></section>`}
+    <section class="demo-notice"><span>✦</span><p><strong>${t('Demo mode')}</strong>${t('Prices and markets are simulated while Rovva is in product testing.')}</p></section>`}
   </div></aside>`;
 }
 
@@ -270,7 +336,7 @@ function shelvesForRoute() {
 function homeTemplate() {
   return `<main id="main-content" class="shell-width page-main">
     <div class="home-grid">
-      <div class="main-feed">${featuredTemplate()}<div class="shelf-stack">${shelvesForRoute().map(shelfTemplate).join('')}</div></div>
+      <div class="main-feed">${featuredTemplate()}<div class="shelf-stack">${shelvesForRoute().map((shelf, index) => `${shelfTemplate(shelf)}${index === 1 ? footballHubTemplate() : ''}`).join('')}</div></div>
       ${railTemplate({ showTicket: false })}
     </div>
   </main>`;
@@ -381,7 +447,6 @@ function sportsEventTemplate(event) {
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
     <div class="sports-event-head">
       <div><h2>${escapeHtml(event.home)} <span>vs.</span> ${escapeHtml(event.away)}</h2><p>${event.status === 'live' ? `<b><i></i>${escapeHtml(event.startsAt.replace('Live · ', 'Live · '))}</b>` : escapeHtml(event.startsAt)} <span>·</span> ${escapeHtml(event.league)}</p></div>
-      <span class="sports-market-count">${event.markets} ${t('markets')}</span>
     </div>
     <div class="sports-market-labels"><span>${t('Match result')}</span><span>${t('Home')}</span><span>${t('Draw')}</span><span>${t('Away')}</span></div>
     <div class="sports-event-market">
@@ -393,7 +458,7 @@ function sportsEventTemplate(event) {
       ${oddsButton(event, 'draw', true)}
       ${oddsButton(event, 'away', true)}
     </div>
-    <div class="sports-event-foot"><span class="market-icon">◫</span><span>${event.markets} ${t('markets')}</span><span>${t('Fixed demo odds')}</span></div>
+    <div class="sports-event-foot"><span>${t('Fixed demo odds')}</span></div>
   </article>`;
 }
 
@@ -426,7 +491,7 @@ function sportsTicketTemplate(filteredEvents) {
         <div class="sports-stake-quick"><button type="button" data-add-stake="25">+25</button><button type="button" data-add-stake="50">+50</button><button type="button" data-add-stake="100">+100</button></div>
       </div>
       <div class="sports-slip-summary"><span><small>${t('Decimal odds')}</small><b>${state.selected.length ? `${combined.toFixed(2)}x` : '—'}</b></span><span><small>${t('Potential return')}</small><strong>${state.selected.length ? currency(state.stake * combined) : 'ETB 0.00'}</strong></span></div>
-      <a class="sports-login-to-bet ${state.selected.length ? '' : 'disabled'}" href="/login" data-link>${t('Log in to place demo bet')}</a>
+      <a class="sports-login-to-bet ${state.selected.length ? '' : 'disabled'}" href="/login?returnTo=${encodeURIComponent(`${currentPath()}${window.location.search}`)}" data-link>${t('Log in to place bet')}</a>
       <p>${t('Simulation only. No real-money wagering is available.')}</p>
     </section>
   </aside>`;
@@ -470,24 +535,38 @@ function demoProbabilityHistory(event) {
   const pointCount = 721;
   const stepSeconds = 60 * 60;
   const endTime = Math.floor(Date.now() / 3600000) * 3600;
-  return Array.from({ length: pointCount }, (_, index) => {
+  const random = (index, salt = 0) => {
+    const value = Math.sin((seed + index * 977 + salt * 131) * 12.9898) * 43758.5453;
+    return value - Math.floor(value);
+  };
+  const normalize = (values) => {
+    const bounded = values.map((value) => Math.max(3, value));
+    const total = bounded.reduce((sum, value) => sum + value, 0);
+    return bounded.map((value) => value / total * 100);
+  };
+  let probabilities = normalize(current.map((value, series) => value + (random(0, series) - .5) * 17));
+  const history = [];
+  for (let index = 0; index < pointCount; index += 1) {
     const progress = index / (pointCount - 1);
-    const distance = 1 - progress;
-    const raw = current.map((value, series) => {
-      const longWave = Math.sin(index * (.19 + series * .025) + seed * .013 + series * 1.8) * (4.5 + series * 1.2);
-      const shortWave = Math.cos(index * (.47 + series * .04) + seed * .007) * (1.4 + series * .45);
-      const openingBias = (((seed >> (series + 1)) % 15) - 7) * distance;
-      return Math.max(3, value + (longWave + shortWave) * distance + openingBias * distance);
-    });
-    const total = raw.reduce((sum, value) => sum + value, 0);
-    const normalized = raw.map((value) => value / total * 100);
-    return {
+    const updateRate = event.status === 'live' ? .56 : .29;
+    const shouldUpdate = index === 0 || index === pointCount - 1 || random(index, 8) < updateRate;
+    if (shouldUpdate) {
+      const jump = random(index, 9) > .93 ? 8.5 : 2.8;
+      const pullToCurrent = .045 + progress * .17;
+      probabilities = normalize(probabilities.map((value, series) => {
+        const shock = (random(index, series + 1) - .5) * jump;
+        return value + shock + (current[series] - value) * pullToCurrent;
+      }));
+    }
+    if (index === pointCount - 1) probabilities = [...current];
+    history.push({
       time: endTime - (pointCount - 1 - index) * stepSeconds,
-      home: Number(normalized[0].toFixed(2)),
-      draw: Number(normalized[1].toFixed(2)),
-      away: Number(normalized[2].toFixed(2)),
-    };
-  });
+      home: Number(probabilities[0].toFixed(2)),
+      draw: Number(probabilities[1].toFixed(2)),
+      away: Number(probabilities[2].toFixed(2)),
+    });
+  }
+  return history;
 }
 
 function eventChartTemplate(event) {
@@ -587,7 +666,10 @@ function eventTemplate(id) {
 
 function authTemplate(kind) {
   const signup = kind === 'signup';
-  return `<main id="main-content" class="shell-width simple-page auth-page"><section><span>Rovva demo</span><h1>${t(signup ? 'Sign up' : 'Log in')}</h1><p>This is a frontend simulation. Identity, KYC and account creation are intentionally not connected yet.</p><form data-demo-auth><label>Email<input type="email" required placeholder="you@example.com" /></label><label>Password<input type="password" required minlength="8" placeholder="At least 8 characters" /></label><button type="submit">${t(signup ? 'Sign up' : 'Log in')}</button></form><a href="/" data-link>${t('Back to home')}</a></section></main>`;
+  const requestedReturn = new URLSearchParams(window.location.search).get('returnTo') || '';
+  const returnTo = requestedReturn.startsWith('/') && !requestedReturn.startsWith('//') ? requestedReturn : '/';
+  const hasSavedBet = !signup && state.selected.length > 0 && returnTo !== '/';
+  return `<main id="main-content" class="shell-width simple-page auth-page"><section><span>Rovva demo</span><h1>${t(signup ? 'Sign up' : 'Log in')}</h1><p>${hasSavedBet ? 'Your bet slip and stake are saved. Log in to continue placing this bet.' : 'This is a frontend simulation. Identity, KYC and account creation are intentionally not connected yet.'}</p><form data-demo-auth><label>Email<input type="email" required placeholder="you@example.com" /></label><label>Password<input type="password" required minlength="8" placeholder="At least 8 characters" /></label><button type="submit">${t(signup ? 'Sign up' : 'Log in')}</button></form><a href="${escapeHtml(returnTo)}" data-link>${hasSavedBet ? '← Back to bet' : t('Back to home')}</a></section></main>`;
 }
 
 function infoTemplate(type) {
@@ -618,7 +700,7 @@ function routeTemplate() {
 
 function footerTemplate() {
   return `<footer class="site-footer"><div class="shell-width">
-    <div class="footer-grid"><div class="footer-brand"><a class="brand" href="/" data-link><span class="brand-mark">R</span><span>Rovva</span></a><p>Football, made clearer.</p><span>Web prototype · v0.1</span></div>
+    <div class="footer-grid"><div class="footer-brand"><a class="brand" href="/" data-link><span>Rovva</span></a><p>Football, made clearer.</p><span>Web prototype · v0.1</span></div>
       <div><h2>${t('Markets')}</h2><a href="/football" data-link>${t('Football')}</a><a href="/live" data-link>${t('Live')}</a><a href="/ethiopia" data-link>${t('Ethiopia')}</a><a href="/popular" data-link>${t('Popular')}</a></div>
       <div><h2>${t('Support')}</h2><a href="/help" data-link>${t('Help center')}</a><a href="/responsible-play" data-link>${t('Responsible play')}</a><a href="/how-it-works" data-link>${t('How it works')}</a></div>
       <div><h2>${t('Company')}</h2><a href="/terms" data-link>${t('Terms')}</a><a href="/privacy" data-link>${t('Privacy')}</a><span>Roadmap</span></div></div>
@@ -641,8 +723,12 @@ function updateShelfControls(track) {
   const id = track.dataset.shelf;
   const back = document.querySelector(`[data-shelf-back="${id}"]`);
   const forward = document.querySelector(`[data-shelf-forward="${id}"]`);
-  if (back) back.disabled = track.scrollLeft <= 2;
-  if (forward) forward.disabled = track.scrollLeft >= track.scrollWidth - track.clientWidth - 2;
+  const canScrollLeft = track.scrollLeft > 2;
+  const canScrollRight = track.scrollLeft < track.scrollWidth - track.clientWidth - 2;
+  track.classList.toggle('can-scroll-left', canScrollLeft);
+  track.classList.toggle('can-scroll-right', canScrollRight);
+  if (back) back.disabled = !canScrollLeft;
+  if (forward) forward.disabled = !canScrollRight;
 }
 
 function setupShelves() {
@@ -806,20 +892,11 @@ app.addEventListener('click', (event) => {
     const id = shelfButton.dataset.shelfBack || shelfButton.dataset.shelfForward;
     const direction = shelfButton.hasAttribute('data-shelf-back') ? -1 : 1;
     const track = document.querySelector(`[data-shelf="${id}"]`);
-    const card = track?.querySelector('.event-card');
+    const card = track?.querySelector('.event-card,.football-hub-market');
     track?.scrollBy({ left: direction * ((card?.getBoundingClientRect().width || 350) + 16), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return;
   }
 
-  if (event.target.closest('[data-place-demo]')) {
-    const receipt = Object.freeze({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), stake: state.stake, selections: structuredClone(state.selected), synthetic: true });
-    const receipts = safeJson('rovva-demo-receipts', []);
-    localStorage.setItem('rovva-demo-receipts', JSON.stringify([...receipts, receipt]));
-    state.selected = [];
-    state.focusedMarket = null;
-    persistTicket();
-    showToast(`Demo receipt ${receipt.id.slice(0, 8)} created. No money moved.`);
-  }
 });
 
 app.addEventListener('change', (event) => {

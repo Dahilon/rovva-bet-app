@@ -72,6 +72,7 @@ const state = {
   betException: null,
   betExceptionReturnPath: null,
   betTab: 'open',
+  expandedBetIds: [],
   menuOpen: false,
   settingsPanel: 'main',
   sportsFilter: 'live',
@@ -80,6 +81,7 @@ const state = {
   eventTab: 'overview',
   chartRange: '1D',
   mobileSearchOpen: false,
+  mobileSlipOpen: false,
   toast: '',
   online: navigator.onLine,
 };
@@ -150,7 +152,7 @@ function persistTicket() {
   localStorage.setItem('rovva-stake', String(state.stake));
 }
 
-function navigate(path, { replace = false } = {}) {
+function navigate(path, { replace = false, keepMobileSlip = false } = {}) {
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
@@ -159,6 +161,7 @@ function navigate(path, { replace = false } = {}) {
   state.settingsPanel = 'main';
   state.mobileSearchOpen = false;
   state.sportsFilterPanelOpen = false;
+  if (!keepMobileSlip) state.mobileSlipOpen = false;
   window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
   syncSportsFilterFromRoute(path);
   render(false);
@@ -191,7 +194,24 @@ function formatTimestamp(value) {
 }
 
 function formatFullTimestamp(value) {
-  return value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' }) : 'Not available';
+  return value ? new Date(value).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }) : 'Not available';
+}
+
+function betAuditTemplate(bet) {
+  const match = eventById(bet.eventId);
+  const walletRecords = state.transactions.filter((transaction) => transaction.betId === bet.id);
+  const returned = bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : bet.status === 'cashed_out' ? bet.returnedAmount : 0;
+  const statusLabel = bet.status === 'cashed_out' ? 'Cashed out' : `${bet.status || 'open'}`.replace(/^./, (letter) => letter.toUpperCase());
+  return `<section class="bet-audit-panel" aria-label="Full record for ${escapeHtml(bet.id)}">
+    <header><div><span>FULL BET RECORD</span><h3>${escapeHtml(bet.home)} vs ${escapeHtml(bet.away)}</h3><p>${escapeHtml(match?.league || 'Football')} · ${escapeHtml(match?.country || 'Competition unavailable')}</p></div><span class="bet-audit-status ${escapeHtml(bet.status)}">${escapeHtml(statusLabel)}</span></header>
+    <div class="bet-audit-grid">
+      <dl><div><dt>Bet ID</dt><dd>${escapeHtml(bet.id)}</dd></div><div><dt>Market</dt><dd>Match result</dd></div><div><dt>Selection</dt><dd>${escapeHtml(bet.selectionLabel)}</dd></div><div><dt>Accepted odds</dt><dd>${Number(bet.odds).toFixed(2)}x · Decimal</dd></div></dl>
+      <dl><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>Potential return</dt><dd>${currency(bet.potentialReturn)}</dd></div><div><dt>Returned</dt><dd>${currency(returned)}</dd></div><div><dt>Balance after acceptance</dt><dd>${Number.isFinite(bet.balanceAfter) ? currency(bet.balanceAfter) : 'Not recorded'}</dd></div></dl>
+      <dl><div><dt>Event timing</dt><dd>${escapeHtml(match?.startsAt || 'Not available')}</dd></div><div><dt>Accepted</dt><dd>${escapeHtml(formatFullTimestamp(bet.acceptedAt))}</dd></div><div><dt>Moved live</dt><dd>${escapeHtml(formatFullTimestamp(bet.startedAt))}</dd></div><div><dt>Settled</dt><dd>${escapeHtml(formatFullTimestamp(bet.settledAt))}</dd></div></dl>
+    </div>
+    <section class="bet-audit-ledger"><h4>Wallet trail</h4>${walletRecords.length ? walletRecords.map((record) => `<div><span><strong>${escapeHtml(record.label)}</strong><small>${escapeHtml(formatFullTimestamp(record.createdAt))}</small></span><b class="${Number(record.amount) >= 0 ? 'positive' : 'negative'}">${Number(record.amount) >= 0 ? '+' : '−'}${currency(Math.abs(Number(record.amount)))}</b><code>${escapeHtml(record.id)}</code></div>`).join('') : '<p>No linked wallet record was found.</p>'}</section>
+    <footer><span>Odds were fixed when this demo bet was accepted.</span><span>Local synthetic record · Not a regulatory or bank receipt.</span><a href="/event/${escapeHtml(bet.eventId)}" data-link>Open match →</a></footer>
+  </section>`;
 }
 
 function ledgerTransactions() {
@@ -260,7 +280,7 @@ function signInDemo(provider, identity = '') {
 
 function demoOpenBetsValue() {
   return state.bets
-    .filter((bet) => ['open', 'live'].includes(bet.status))
+    .filter((bet) => ['pending', 'open', 'live'].includes(bet.status))
     .reduce((total, bet) => total + Number(bet.stake || 0), 0);
 }
 
@@ -456,17 +476,21 @@ function bettingExceptionModalTemplate() {
 function betFlowModalTemplate() {
   if (state.receipt) {
     const bet = state.receipt;
+    const detailsMode = bet.receiptMode === 'details';
+    const statusLabel = bet.status === 'cashed_out' ? 'Cashed out' : `${bet.status || 'open'}`.replace(/^./, (letter) => letter.toUpperCase());
+    const returned = bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : bet.status === 'cashed_out' ? bet.returnedAmount : 0;
     return `<div class="bet-flow-overlay" data-bet-flow-overlay>
       <section class="bet-flow-modal receipt-modal" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
         <button class="bet-flow-close" type="button" data-close-receipt aria-label="Close bet receipt">×</button>
-        <div class="receipt-check" aria-hidden="true">✓</div>
-        <span>Demo bet accepted</span>
-        <h2 id="receipt-title">Your bet is confirmed</h2>
+        <div class="receipt-check ${detailsMode ? 'details' : ''}" aria-hidden="true">${detailsMode ? '≡' : '✓'}</div>
+        <span>${detailsMode ? 'Demo bet record' : 'Demo bet accepted'}</span>
+        <h2 id="receipt-title">${detailsMode ? 'Bet details' : 'Your bet is confirmed'}</h2>
         <p>${escapeHtml(bet.home)} vs ${escapeHtml(bet.away)}</p>
         <div class="receipt-selection"><small>${escapeHtml(bet.selectionLabel)}</small><strong>${Number(bet.odds).toFixed(2)}x</strong></div>
-        <dl><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>Potential return</dt><dd>${currency(bet.potentialReturn)}</dd></div><div><dt>Bet ID</dt><dd>${escapeHtml(bet.id)}</dd></div><div><dt>Accepted</dt><dd>${escapeHtml(formatTimestamp(bet.acceptedAt))}</dd></div></dl>
-        <button class="bet-flow-primary" type="button" data-view-my-bets>View My Bets</button>
-        <button class="bet-flow-secondary" type="button" data-close-receipt>Keep browsing</button>
+        <dl><div><dt>Status</dt><dd class="receipt-status ${escapeHtml(bet.status)}">${escapeHtml(statusLabel)}</dd></div><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>${returned > 0 ? 'Returned' : 'Potential return'}</dt><dd>${currency(returned || bet.potentialReturn)}</dd></div>${!detailsMode && Number.isFinite(bet.balanceAfter) ? `<div><dt>Available balance</dt><dd>${currency(bet.balanceAfter)}</dd></div>` : ''}<div><dt>Bet ID</dt><dd>${escapeHtml(bet.id)}</dd></div><div><dt>Accepted</dt><dd>${escapeHtml(formatTimestamp(bet.acceptedAt))}</dd></div></dl>
+        ${detailsMode ? '' : '<button class="bet-flow-primary" type="button" data-view-my-bets>View in Portfolio</button>'}
+        <button class="bet-flow-secondary" type="button" data-view-bet-match="${escapeHtml(bet.eventId)}">View match</button>
+        <button class="receipt-tertiary" type="button" data-close-receipt>${detailsMode ? 'Back to My Bets' : 'Keep browsing'}</button>
         <small>Simulation only. No real-money wager was placed.</small>
       </section>
     </div>`;
@@ -908,6 +932,39 @@ function sportsFilterPanelTemplate() {
   </div>`;
 }
 
+function mobileBetSlipTemplate() {
+  const selection = state.selected.at(-1);
+  if (!selection) return '';
+  const match = eventById(selection.eventId);
+  if (!match) return '';
+  const selectionLabel = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : t('Draw');
+  const potentialReturn = state.stake * Number(selection.odds);
+  const noCash = Boolean(state.user && Number(state.user.balance) <= 0);
+  const outcomeButton = (key) => {
+    const label = key === 'home' ? match.home : key === 'away' ? match.away : t('Draw');
+    const selected = selection.outcome === key;
+    return `<button class="${selected ? 'selected' : ''}" type="button" data-select-event="${match.id}" data-outcome="${key}" aria-pressed="${selected}"><span>${escapeHtml(label)}</span><strong>${Number(match.odds[key]).toFixed(2)}x</strong></button>`;
+  };
+  if (!state.mobileSlipOpen) {
+    if (state.mobileSearchOpen) return '';
+    return `<button class="mobile-slip-bar" type="button" data-mobile-slip-open aria-label="Open bet slip with one selection"><span class="team-badge ${selection.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selection.outcome === 'draw' ? 'X' : selectionLabel.charAt(0))}</span><span><small>Bet slip · 1 selection</small><strong>${escapeHtml(selectionLabel)} · ${Number(selection.odds).toFixed(2)}x</strong></span><b>${state.stake > 0 ? currency(potentialReturn) : 'Open'}</b><i aria-hidden="true">⌃</i></button>`;
+  }
+  return `<div class="mobile-slip-overlay" data-mobile-slip-overlay>
+    <section class="mobile-slip-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-slip-title">
+      <header><div><small>${escapeHtml(match.home)} vs ${escapeHtml(match.away)}</small><h2 id="mobile-slip-title">Bet slip</h2></div><button type="button" data-mobile-slip-close aria-label="Close bet slip">×</button></header>
+      <div class="mobile-slip-scroll">
+        <section class="mobile-slip-selection"><div><span class="team-badge ${selection.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selection.outcome === 'draw' ? 'X' : selectionLabel.charAt(0))}</span><span><small>Match result</small><strong>${escapeHtml(selectionLabel)}</strong></span><b>${Number(selection.odds).toFixed(2)}x</b></div><button type="button" data-clear-ticket>Remove</button></section>
+        <div class="mobile-slip-outcomes">${outcomeButton('home')}${outcomeButton('draw')}${outcomeButton('away')}</div>
+        <section class="mobile-slip-stake"><div><label for="mobile-stake">Stake</label><span>Available ${state.user ? currency(state.user.balance) : 'after login'}</span></div><div class="mobile-slip-stake-input"><span>ETB</span><input id="mobile-stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" aria-label="Stake in ETB"></div><div class="mobile-slip-quick">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}">+${amount}</button>`).join('')}</div></section>
+        <section class="mobile-slip-return"><span><small>Decimal odds</small><strong>${Number(selection.odds).toFixed(2)}x</strong></span><span><small>Potential return</small><strong data-mobile-slip-return>${currency(potentialReturn)}</strong></span></section>
+        ${noCash ? `<div class="bet-slip-cash-alert mobile-slip-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}
+        <button class="mobile-slip-review" type="button" ${state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${state.user ? 'Review demo bet' : t('Log in to place bet')}</button>
+        <small class="mobile-slip-disclaimer">Simulation only. No real-money wagering is available.</small>
+      </div>
+    </section>
+  </div>`;
+}
+
 function sportsEventTemplate(event) {
   return `<article class="sports-event ${event.status === 'live' ? 'is-live' : ''}">
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
@@ -1170,7 +1227,7 @@ function protectedAccountTemplate(type) {
       <section class="wallet-overview-grid">
         <article class="wallet-balance-card"><small>Available balance</small><strong>${currency(state.user.balance)}</strong><span>Available for simulated bets</span></article>
         <div class="wallet-metric-grid">
-          <article><small>Open bets</small><strong>${currency(demoOpenBetsValue())}</strong><span>${state.bets.filter((bet) => ['open', 'live'].includes(bet.status)).length} active</span></article>
+          <article><small>Open bets</small><strong>${currency(demoOpenBetsValue())}</strong><span>${state.bets.filter((bet) => ['pending', 'open', 'live'].includes(bet.status)).length} active</span></article>
           <article><small>Pending withdrawals</small><strong>${currency(metrics.pendingWithdrawals)}</strong><span>Nothing awaiting review</span></article>
           <article><small>Net deposits</small><strong>${metrics.netDeposits >= 0 ? '' : '−'}${currency(Math.abs(metrics.netDeposits))}</strong><span>Deposits minus withdrawals</span></article>
           <article><small>Betting P/L</small><strong class="${metrics.bettingProfit >= 0 ? 'positive' : 'negative'}">${metrics.bettingProfit >= 0 ? '+' : '−'}${currency(Math.abs(metrics.bettingProfit))}</strong><span>Settled and open activity</span></article>
@@ -1185,23 +1242,25 @@ function protectedAccountTemplate(type) {
     </main>`;
   }
   if (type === '/my-bets') {
-    const filteredBets = state.bets.filter((bet) => state.betTab === 'settled' ? ['won', 'lost', 'void'].includes(bet.status) : bet.status === state.betTab);
-    const activeBets = state.bets.filter((bet) => ['open', 'live'].includes(bet.status));
+    const filteredBets = state.bets.filter((bet) => state.betTab === 'open' ? ['pending', 'open'].includes(bet.status) : state.betTab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === state.betTab);
+    const activeBets = state.bets.filter((bet) => ['pending', 'open', 'live'].includes(bet.status));
     const openStake = activeBets.reduce((total, bet) => total + Number(bet.stake || 0), 0);
     const potentialReturns = activeBets.reduce((total, bet) => total + Number(bet.potentialReturn || 0), 0);
-    const settledReturns = state.bets.filter((bet) => ['won', 'void'].includes(bet.status)).reduce((total, bet) => total + Number(bet.status === 'won' ? bet.potentialReturn : bet.stake), 0);
+    const settledReturns = state.bets.filter((bet) => ['won', 'void', 'cashed_out'].includes(bet.status)).reduce((total, bet) => total + Number(bet.status === 'won' ? bet.potentialReturn : bet.status === 'cashed_out' ? bet.returnedAmount : bet.stake), 0);
     const bets = filteredBets.length
       ? `<div class="bets-table" role="table" aria-label="${state.betTab} demo bets">
           <div class="bets-table-head" role="row"><span>Match</span><span>Pick / odds</span><span>Stake</span><span>${state.betTab === 'settled' ? 'Returned' : 'Potential return'}</span><span>Status</span></div>
           ${filteredBets.map((bet) => {
-            const returned = bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : 0;
+            const returned = bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : bet.status === 'cashed_out' ? bet.returnedAmount : 0;
             const returnValue = state.betTab === 'settled' ? returned : bet.potentialReturn;
+            const expanded = state.expandedBetIds.includes(bet.id);
             return `<article class="bets-table-row ${bet.status}" role="row">
-              <div class="bets-match-cell"><span>${escapeHtml(bet.home.charAt(0))}</span><div><a href="/event/${escapeHtml(bet.eventId)}" data-link>${escapeHtml(bet.home)} <em>vs</em> ${escapeHtml(bet.away)}</a><small>${escapeHtml(formatTimestamp(bet.acceptedAt))} · ${escapeHtml(bet.id)}</small></div></div>
+              <div class="bets-match-cell"><span>${escapeHtml(bet.home.charAt(0))}</span><div><a href="/event/${escapeHtml(bet.eventId)}" data-link>${escapeHtml(bet.home)} <em>vs</em> ${escapeHtml(bet.away)}</a><small>${escapeHtml(formatTimestamp(bet.acceptedAt))} · ${escapeHtml(bet.id)}</small><button type="button" data-toggle-bet-details="${escapeHtml(bet.id)}" aria-expanded="${expanded}">${expanded ? 'Hide full record' : 'View full record'} <i>${expanded ? '−' : '+'}</i></button></div></div>
               <div class="bets-pick-cell"><strong>${escapeHtml(bet.selectionLabel)}</strong><small>${Number(bet.odds).toFixed(2)}x accepted</small></div>
               <strong class="bets-money-cell">${currency(bet.stake)}</strong>
               <strong class="bets-money-cell ${returned > 0 ? 'positive' : ''}">${currency(returnValue)}</strong>
-              <div class="bets-status-cell"><span class="${bet.status}">${bet.status}</span>${bet.status === 'open' ? `<details><summary>Demo result</summary><div><button type="button" data-settle-bet="${bet.id}" data-result="won">Win</button><button type="button" data-settle-bet="${bet.id}" data-result="lost">Loss</button><button type="button" data-settle-bet="${bet.id}" data-result="void">Void</button></div></details>` : `<small>${bet.settledAt ? escapeHtml(formatTimestamp(bet.settledAt)) : 'Recorded'}</small>`}</div>
+              <div class="bets-status-cell"><span class="${bet.status}">${bet.status === 'cashed_out' ? 'Cashed out' : bet.status}</span>${['pending', 'open', 'live'].includes(bet.status) ? `<details><summary>Demo controls</summary><div>${bet.status !== 'live' ? `<button type="button" data-live-bet="${bet.id}">Live</button>` : ''}<button type="button" data-settle-bet="${bet.id}" data-result="won">Win</button><button type="button" data-settle-bet="${bet.id}" data-result="lost">Loss</button><button type="button" data-settle-bet="${bet.id}" data-result="void">Void</button><button type="button" data-settle-bet="${bet.id}" data-result="cashed_out">Cash out</button></div></details>` : `<small>${bet.settledAt ? escapeHtml(formatTimestamp(bet.settledAt)) : 'Recorded'}</small>`}</div>
+              ${expanded ? betAuditTemplate(bet) : ''}
             </article>`;
           }).join('')}
         </div>`
@@ -1214,7 +1273,7 @@ function protectedAccountTemplate(type) {
       <section class="bets-portfolio-main">
         <header class="bets-page-title"><span>Fake-money activity</span><h1>My Bets</h1><p>Accepted odds and settlement records stay attached to every bet.</p></header>
         <section class="bets-summary" aria-label="Betting summary"><article><small>Open stake</small><strong>${currency(openStake)}</strong></article><article><small>Potential return</small><strong>${currency(potentialReturns)}</strong></article><article><small>Available balance</small><strong>${currency(state.user.balance)}</strong></article><article><small>Returned</small><strong>${currency(settledReturns)}</strong></article></section>
-        <nav class="bets-tabs" aria-label="Bet status">${[['open', 'Open bets'], ['live', 'Live'], ['settled', 'History']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}<span>${state.bets.filter((bet) => tab === 'settled' ? ['won', 'lost', 'void'].includes(bet.status) : bet.status === tab).length}</span></button>`).join('')}</nav>
+        <nav class="bets-tabs" aria-label="Bet status">${[['open', 'Open bets'], ['live', 'Live'], ['settled', 'History']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}<span>${state.bets.filter((bet) => tab === 'open' ? ['pending', 'open'].includes(bet.status) : tab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === tab).length}</span></button>`).join('')}</nav>
         ${bets}
       </section>
     </main>`;
@@ -1445,8 +1504,9 @@ function render(preserveScroll = true) {
   destroyEventChart = () => {};
   document.documentElement.lang = state.locale === 'am' ? 'am' : 'en';
   document.title = `Rovva — ${currentPath() === '/' ? 'Football, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
-  app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
-  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException));
+  app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
+  document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
+  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException));
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
@@ -1627,12 +1687,14 @@ app.addEventListener('click', (event) => {
     if (state.stake < 10) { state.betException = 'minimum-stake'; render(); return; }
     if (state.stake > 500) { state.betException = 'maximum-stake'; render(); return; }
     if (state.stake > state.user.balance) { state.betException = 'insufficient-balance'; render(); return; }
+    state.mobileSlipOpen = false;
     state.betReviewOpen = true;
     render();
     return;
   }
   if (event.target.closest('[data-close-bet-review]') || (event.target.matches('[data-bet-flow-overlay]') && state.betReviewOpen)) {
     state.betReviewOpen = false;
+    if (window.matchMedia('(max-width: 700px)').matches && state.selected.length) state.mobileSlipOpen = true;
     render();
     return;
   }
@@ -1664,6 +1726,7 @@ app.addEventListener('click', (event) => {
       acceptedAt,
     };
     state.user.balance = Math.round((state.user.balance - bet.stake) * 100) / 100;
+    bet.balanceAfter = state.user.balance;
     state.bets = [bet, ...state.bets];
     state.transactions = [{
       id: `TX-${Date.now().toString(36).toUpperCase()}`, betId: bet.id, type: 'bet_stake', label: `${bet.selectionLabel} stake`, amount: -bet.stake,
@@ -1674,7 +1737,7 @@ app.addEventListener('click', (event) => {
     state.focusedMarket = null;
     state.stake = 0;
     state.betReviewOpen = false;
-    state.receipt = bet;
+    state.receipt = { ...bet, receiptMode: 'confirmed' };
     persistTicket();
     persistAccountActivity();
     render();
@@ -1686,32 +1749,68 @@ app.addEventListener('click', (event) => {
     navigate('/my-bets');
     return;
   }
+  const viewBetMatch = event.target.closest('[data-view-bet-match]');
+  if (viewBetMatch) {
+    const eventId = viewBetMatch.dataset.viewBetMatch || state.receipt?.eventId;
+    state.receipt = null;
+    if (eventId) navigate(`/event/${eventId}`);
+    return;
+  }
+  const viewBetDetails = event.target.closest('[data-view-bet-details]');
+  if (viewBetDetails) {
+    const bet = state.bets.find((item) => item.id === viewBetDetails.dataset.viewBetDetails);
+    if (!bet) return;
+    state.receipt = { ...bet, receiptMode: 'details' };
+    render();
+    return;
+  }
+  const toggleBetDetails = event.target.closest('[data-toggle-bet-details]');
+  if (toggleBetDetails) {
+    const betId = toggleBetDetails.dataset.toggleBetDetails;
+    state.expandedBetIds = state.expandedBetIds.includes(betId)
+      ? state.expandedBetIds.filter((id) => id !== betId)
+      : [...state.expandedBetIds, betId];
+    render();
+    return;
+  }
   const betTab = event.target.closest('[data-bet-tab]');
   if (betTab) {
     state.betTab = betTab.dataset.betTab;
     render();
     return;
   }
+  const liveBet = event.target.closest('[data-live-bet]');
+  if (liveBet) {
+    const bet = state.bets.find((item) => item.id === liveBet.dataset.liveBet);
+    if (!bet || !['pending', 'open'].includes(bet.status)) return;
+    bet.status = 'live';
+    bet.startedAt = new Date().toISOString();
+    state.betTab = 'live';
+    persistAccountActivity();
+    showToast('Demo bet moved to Live.');
+    return;
+  }
   const settlement = event.target.closest('[data-settle-bet]');
   if (settlement) {
     const bet = state.bets.find((item) => item.id === settlement.dataset.settleBet);
     const result = settlement.dataset.result;
-    if (!bet || bet.status !== 'open' || !['won', 'lost', 'void'].includes(result)) return;
+    if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
     bet.status = result;
     bet.settledAt = new Date().toISOString();
-    const credit = result === 'won' ? bet.potentialReturn : result === 'void' ? bet.stake : 0;
+    const credit = result === 'won' ? bet.potentialReturn : result === 'void' ? bet.stake : result === 'cashed_out' ? Math.round(bet.stake * .9 * 100) / 100 : 0;
+    if (result === 'cashed_out') bet.returnedAmount = credit;
     if (credit > 0) {
       state.user.balance = Math.round((state.user.balance + credit) * 100) / 100;
       state.transactions = [{
         id: `TX-${Date.now().toString(36).toUpperCase()}`, betId: bet.id, type: result === 'won' ? 'winnings' : 'refund',
-        label: result === 'won' ? `${bet.selectionLabel} winnings` : `${bet.selectionLabel} void return`, amount: credit,
+        label: result === 'won' ? `${bet.selectionLabel} winnings` : result === 'cashed_out' ? `${bet.selectionLabel} cash-out return` : `${bet.selectionLabel} void return`, amount: credit,
         fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: bet.settledAt, processedAt: bet.settledAt,
-        description: result === 'won' ? 'Winnings credited after demo settlement.' : 'Stake returned after a void settlement.',
+        description: result === 'won' ? 'Winnings credited after demo settlement.' : result === 'cashed_out' ? 'Demo cash-out value returned before final settlement.' : 'Stake returned after a void settlement.',
       }, ...state.transactions];
     }
     state.betTab = 'settled';
     persistAccountActivity();
-    showToast(`Demo bet settled as ${result}.`);
+    showToast(`Demo bet settled as ${result === 'cashed_out' ? 'cashed out' : result}.`);
     return;
   }
 
@@ -1819,13 +1918,16 @@ app.addEventListener('click', (event) => {
     const match = eventById(select.dataset.selectEvent);
     if (!match) return;
     const outcome = select.dataset.outcome;
-    const mobileMarketNavigation = window.matchMedia('(max-width: 700px)').matches && !currentPath().startsWith('/event/');
-    if (mobileMarketNavigation) {
+    const isMobile = window.matchMedia('(max-width: 700px)').matches;
+    const usesStackedBetSlip = window.matchMedia('(max-width: 1151px)').matches;
+    const compactMarketNavigation = usesStackedBetSlip && !currentPath().startsWith('/event/');
+    if (compactMarketNavigation) {
       state.stake = 0;
       state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
       state.focusedMarket = { eventId: match.id, outcome };
+      state.mobileSlipOpen = isMobile;
       persistTicket();
-      navigate(`/event/${match.id}`);
+      navigate(`/event/${match.id}`, { keepMobileSlip: isMobile });
       return;
     }
     if (['/', '/ethiopia', '/popular'].includes(currentPath())) {
@@ -1850,6 +1952,7 @@ app.addEventListener('click', (event) => {
       state.selected = [selection];
       state.focusedMarket = { eventId: match.id, outcome };
     }
+    if (isMobile) state.mobileSlipOpen = Boolean(state.selected.length);
     persistTicket();
     render();
     return;
@@ -1872,13 +1975,17 @@ app.addEventListener('click', (event) => {
   const addStake = event.target.closest('[data-add-stake]');
   if (addStake) { state.stake += Number(addStake.dataset.addStake) || 0; persistTicket(); render(); return; }
 
+  if (event.target.closest('[data-mobile-slip-open]')) { state.mobileSlipOpen = true; render(); return; }
+  if (event.target.closest('[data-mobile-slip-close]') || event.target.matches('[data-mobile-slip-overlay]')) { state.mobileSlipOpen = false; render(); return; }
+
   const remove = event.target.closest('[data-remove-selection]');
   if (remove) {
     state.selected = state.selected.filter((selection) => selection.eventId !== remove.dataset.removeSelection);
     if (state.focusedMarket?.eventId === remove.dataset.removeSelection) state.focusedMarket = null;
+    if (!state.selected.length) state.mobileSlipOpen = false;
     persistTicket(); render(); return;
   }
-  if (event.target.closest('[data-clear-ticket]')) { state.selected = []; state.focusedMarket = null; persistTicket(); render(); return; }
+  if (event.target.closest('[data-clear-ticket]')) { state.selected = []; state.focusedMarket = null; state.mobileSlipOpen = false; persistTicket(); render(); return; }
   if (event.target.closest('[data-ticket-empty]')) { showToast('Choose any decimal odds button to start a demo ticket.'); return; }
   if (event.target.closest('[data-extra-market]')) {
     showToast('Additional demo markets will become selectable when the event-market data feed is connected.');
@@ -1928,6 +2035,8 @@ app.addEventListener('input', (event) => {
     if (card) card.querySelector('[data-ticket-return]').textContent = currency(state.stake * combined);
     const sportsSlip = event.target.closest('.sports-bet-slip');
     if (sportsSlip && state.selected.length) sportsSlip.querySelector('.sports-slip-summary span:last-child strong').textContent = currency(state.stake * combined);
+    const mobileSlip = event.target.closest('.mobile-slip-sheet');
+    if (mobileSlip && state.selected.length) mobileSlip.querySelector('[data-mobile-slip-return]').textContent = currency(state.stake * combined);
   }
 });
 
@@ -1969,6 +2078,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }
   if (event.key === 'Escape' && state.paymentModalOpen) { state.paymentModalOpen = false; render(); return; }
   if (event.key === 'Escape' && state.sportsFilterPanelOpen) { state.sportsFilterPanelOpen = false; render(); return; }
+  if (event.key === 'Escape' && state.mobileSlipOpen) { state.mobileSlipOpen = false; render(); return; }
   if (event.key === 'Escape' && state.authModalOpen) { state.authModalOpen = false; state.authStep = 'providers'; state.authError = ''; render(); return; }
   if (event.key === 'Escape' && state.betReviewOpen) { state.betReviewOpen = false; render(); return; }
   if (event.key === 'Escape' && state.receipt) { state.receipt = null; render(); return; }

@@ -69,13 +69,17 @@ const state = {
   transactionDetailId: null,
   betReviewOpen: false,
   receipt: null,
+  betException: null,
+  betExceptionReturnPath: null,
   betTab: 'open',
   menuOpen: false,
   settingsPanel: 'main',
   sportsFilter: 'live',
+  sportsFilterPanelOpen: false,
   expandedSports: [],
   eventTab: 'overview',
   chartRange: '1D',
+  mobileSearchOpen: false,
   toast: '',
   online: navigator.onLine,
 };
@@ -84,6 +88,27 @@ let railObserver;
 let toastTimer;
 let featuredTimer;
 let destroyEventChart = () => {};
+
+const bettingExceptionStates = [
+  { id: 'odds-changed', label: 'Odds changed', tag: 'Review required', title: 'The odds changed', detail: 'The price moved before acceptance. Your original selection is still safe, but you must review the updated odds before continuing.', primary: 'Accept updated odds', secondary: 'Keep selection and close' },
+  { id: 'market-suspended', label: 'Market suspended', tag: 'Temporarily unavailable', title: 'This market is temporarily suspended', detail: 'Live markets can pause while an important moment is being verified. Try again when the market reopens.', primary: 'Choose another market', secondary: 'Keep watching' },
+  { id: 'market-closed', label: 'Market closed', tag: 'No new bets', title: 'This market is closed', detail: 'The event has started or the market deadline has passed. New bets cannot be accepted.', primary: 'Browse open markets', secondary: 'Close' },
+  { id: 'quote-expired', label: 'Quote expired', tag: 'Refresh required', title: 'Your quote expired', detail: 'The displayed price was held too long to guarantee acceptance. Refresh the market and review the current odds.', primary: 'Refresh quote', secondary: 'Close' },
+  { id: 'insufficient-balance', label: 'Insufficient balance', tag: 'Balance check', title: 'You do not have enough balance', detail: 'The requested stake is greater than the available demo balance. Add demo funds or lower the stake to continue.', primary: 'Open deposit methods', secondary: 'Edit stake' },
+  { id: 'minimum-stake', label: 'Minimum stake', tag: 'Stake validation', title: 'The stake is below the minimum', detail: 'This market accepts stakes from ETB 10. Increase the amount before reviewing the bet.', primary: 'Use ETB 10', secondary: 'Close' },
+  { id: 'maximum-stake', label: 'Maximum stake', tag: 'Risk limit', title: 'The stake exceeds this market’s limit', detail: 'Your bet was not placed. This demo market accepts a maximum stake of ETB 500. Lower the amount and try again.', primary: 'Set stake to ETB 500', secondary: 'Close' },
+  { id: 'maximum-payout', label: 'Maximum payout', tag: 'Payout limit', title: 'The potential return is above the limit', detail: 'The market payout cap would be exceeded. Reduce the stake or choose another market.', primary: 'Lower stake', secondary: 'Close' },
+  { id: 'bet-rejected', label: 'Bet rejected', tag: 'Not accepted', title: 'The bet was not accepted', detail: 'The market could not accept this wager. No balance was debited. You can review the selection and try again.', primary: 'Try again', secondary: 'Close' },
+  { id: 'duplicate-submission', label: 'Duplicate submission', tag: 'Already processed', title: 'This bet was already submitted', detail: 'We found an existing submission for this attempt. Your balance was only affected once.', primary: 'View My Bets', secondary: 'Close' },
+  { id: 'pending-acceptance', label: 'Pending acceptance', tag: 'Processing', title: 'Your bet is being confirmed', detail: 'The request is being checked. Do not submit it again while acceptance is pending.', primary: 'Continue', secondary: 'Close' },
+  { id: 'invalid-selection', label: 'Invalid selection', tag: 'Selection changed', title: 'That selection is no longer valid', detail: 'The participant or market changed before acceptance. Remove it and choose an available selection.', primary: 'Choose another selection', secondary: 'Close' },
+  { id: 'event-postponed', label: 'Event postponed', tag: 'Schedule change', title: 'The event was postponed', detail: 'The match moved from its scheduled time. The bet will remain pending only when the applicable sport rule allows it.', primary: 'Review event rules', secondary: 'Close' },
+  { id: 'event-cancelled', label: 'Event cancelled', tag: 'Void and refund', title: 'The event was cancelled', detail: 'No official result can be recorded. The affected stake will be returned as a separate wallet refund.', primary: 'View wallet history', secondary: 'Close' },
+  { id: 'event-abandoned', label: 'Event abandoned', tag: 'Awaiting result', title: 'The event did not finish', detail: 'We will only settle a market when the official result is definitive. Otherwise the affected bet is voided and refunded.', primary: 'View My Bets', secondary: 'Close' },
+  { id: 'result-under-review', label: 'Result under review', tag: 'Settlement paused', title: 'The result is under review', detail: 'Settlement is paused while the official result or provider data is checked. Your accepted odds remain attached to the bet.', primary: 'View My Bets', secondary: 'Close' },
+  { id: 'settlement-corrected', label: 'Settlement corrected', tag: 'Audit record added', title: 'The settlement was corrected', detail: 'An official result update created a separate correction record. Previous wallet entries remain visible for auditability.', primary: 'View wallet history', secondary: 'Close' },
+  { id: 'account-restricted', label: 'Account restricted', tag: 'Access check', title: 'Betting is unavailable for this account', detail: 'Verification, location or account controls must be completed before this bet can be placed.', primary: 'Open account help', secondary: 'Close' },
+];
 
 const navItems = [
   ['/', 'Home'],
@@ -132,6 +157,8 @@ function navigate(path, { replace = false } = {}) {
   state.accountMenuOpen = false;
   state.menuOpen = false;
   state.settingsPanel = 'main';
+  state.mobileSearchOpen = false;
+  state.sportsFilterPanelOpen = false;
   window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
   syncSportsFilterFromRoute(path);
   render(false);
@@ -272,7 +299,7 @@ function headerTemplate() {
         <nav class="category-nav" aria-label="Primary">
           ${navItems.map(([path, label]) => `<a href="${path}" data-link ${activePath(path) ? 'class="active" aria-current="page"' : ''}>${t(label)}</a>`).join('')}
         </nav>
-        <div class="demo-status"><span></span>${t('Demo mode · Synthetic data')}</div>
+        <div class="demo-status"><span></span>${t('Demo mode · Synthetic data')}<a href="/demo/states" data-link>Demo controls</a></div>
       </div>
     </header>`;
 }
@@ -406,6 +433,26 @@ function authModalTemplate() {
   </div>`;
 }
 
+function bettingExceptionModalTemplate() {
+  const exception = bettingExceptionStates.find((item) => item.id === state.betException);
+  if (!exception) return '';
+  const isPositive = ['odds-changed', 'minimum-stake', 'maximum-stake', 'quote-expired'].includes(exception.id);
+  return `<div class="exception-overlay" data-exception-overlay>
+    <section class="exception-modal ${isPositive ? 'action-required' : ''}" role="dialog" aria-modal="true" aria-labelledby="exception-title">
+      <button class="exception-close" type="button" data-exception-close aria-label="Close exception">×</button>
+      <span class="exception-kicker">${escapeHtml(exception.tag)}</span>
+      <div class="exception-symbol" aria-hidden="true">${exception.id === 'odds-changed' ? '↕' : exception.id === 'insufficient-balance' ? '₿' : exception.id === 'result-under-review' ? '◌' : '!'}</div>
+      <h2 id="exception-title">${escapeHtml(exception.title)}</h2>
+      <p>${escapeHtml(exception.detail)}</p>
+      ${exception.id === 'odds-changed' ? `<div class="exception-odds-change"><span>Previous <strong>2.10x</strong></span><b>→</b><span>Current <strong>2.25x</strong></span></div>` : ''}
+      ${exception.id === 'maximum-stake' ? `<div class="exception-limit-card"><span>Maximum accepted stake</span><strong>ETB 500</strong><small>Risk limit for this demo market</small></div>` : ''}
+      ${exception.id === 'insufficient-balance' ? `<div class="exception-balance"><span>Required</span><strong>${currency(Math.max(0, state.stake))}</strong><span>Available</span><strong>${currency(state.user?.balance || 0)}</strong></div>` : ''}
+      <div class="exception-actions"><button class="bet-flow-primary" type="button" data-exception-action="primary">${escapeHtml(exception.primary)}</button><button class="bet-flow-secondary" type="button" data-exception-action="secondary">${escapeHtml(exception.secondary)}</button></div>
+      <small>Demo state only. No real-money wager was placed.</small>
+    </section>
+  </div>`;
+}
+
 function betFlowModalTemplate() {
   if (state.receipt) {
     const bet = state.receipt;
@@ -439,7 +486,7 @@ function betFlowModalTemplate() {
       <div class="bet-review-pick"><div><small>Match result</small><strong>${escapeHtml(selectionLabel)}</strong></div><b>${Number(selection.odds).toFixed(2)}x</b></div>
       <dl><div><dt>Stake</dt><dd>${currency(state.stake)}</dd></div><div><dt>Potential return</dt><dd>${currency(potentialReturn)}</dd></div><div><dt>Balance after stake</dt><dd>${currency(state.user.balance - state.stake)}</dd></div><div><dt>Event status</dt><dd>${escapeHtml(event?.status === 'live' ? 'Live' : 'Scheduled')}</dd></div></dl>
       <p class="bet-review-note">The displayed odds will be recorded on the demo receipt and will not change after confirmation.</p>
-      <button class="bet-flow-primary" type="button" data-confirm-bet>Confirm ${currency(state.stake)} bet</button>
+      <button class="bet-flow-primary bet-review-primary" type="button" data-confirm-bet>Confirm ${currency(state.stake)} bet</button>
       <button class="bet-flow-secondary" type="button" data-close-bet-review>Go back</button>
       <small>Fake ETB only. No deposit, withdrawal or real-money wager is involved.</small>
     </section>
@@ -488,13 +535,26 @@ function eventCardTemplate(event) {
   </article>`;
 }
 
+function shelfDestination(shelfId) {
+  const destinations = {
+    live: '/sports/live',
+    ethiopia: '/sports/football?league=ethiopia-premier-league',
+    'more-ethiopia': '/sports/football?league=ethiopia-premier-league',
+    'premier-league': '/sports/football?league=premier-league',
+    caf: '/sports/football?league=caf-champions-league',
+    popular: '/popular',
+  };
+  return destinations[shelfId] || '/sports/football';
+}
+
 function shelfTemplate(shelf) {
   const shelfEvents = shelf.eventIds.map(eventById).filter(Boolean);
+  const destination = shelfDestination(shelf.id);
   return `<section class="market-shelf" aria-labelledby="shelf-${shelf.id}">
     <div class="shelf-heading">
-      <div><h2 id="shelf-${shelf.id}">${t(shelf.title)}</h2><span>${t(shelf.detail)}</span></div>
+      <div><a class="shelf-title-link" href="${destination}" data-link><h2 id="shelf-${shelf.id}">${t(shelf.title)}</h2></a><span>${t(shelf.detail)}</span></div>
       <div class="shelf-actions">
-        <a href="/football?section=${shelf.id}" data-link>${t('View all')} <b>→</b></a>
+        <a href="${destination}" data-link>${t('View all')} <b>→</b></a>
         <button type="button" data-shelf-back="${shelf.id}" aria-label="${t('Previous')} ${t(shelf.title)}" disabled>‹</button>
         <button type="button" data-shelf-forward="${shelf.id}" aria-label="${t('Next')} ${t(shelf.title)}">›</button>
       </div>
@@ -678,11 +738,17 @@ function popularSportsTemplate() {
   return `<section class="rail-card popular-sports"><h2>${t('Popular sports')}</h2>${popularSports.map(({ name, icon, markets, href }) => `<a href="${href}" data-link><span class="popular-sport-logo" aria-hidden="true">${icon}</span><b>${t(name)}</b><em>${markets} ${t('markets')}</em><i aria-hidden="true">›</i></a>`).join('')}</section>`;
 }
 
+function depositNudgeTemplate(extraClass = '') {
+  const firstDepositComplete = localStorage.getItem('rovva-first-deposit-complete') === 'true';
+  if (firstDepositComplete) return '';
+  return `<section class="deposit-nudge ${extraClass}" aria-label="Deposit onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Almost there</small><strong>Make your first deposit</strong><i></i></span><button type="button" ${state.user ? 'data-demo-deposit' : 'data-auth-open="login"'}>Deposit</button></section>`;
+}
+
 function railTemplate({ showTicket = true } = {}) {
   return `<aside class="rail-column" aria-label="Match tools"><div class="rail-sticky ${showTicket ? 'bet-slip-rail' : 'discovery-rail'}" data-rail>
     ${showTicket ? ticketTemplate() : ''}
     ${showTicket ? '' : `<section class="mobile-promo"><span>Rovva on mobile</span><strong>${t('Keep every match within reach.')}</strong><button type="button" data-coming-soon>${t('Coming soon')} →</button><i>R</i></section>
-    <section class="deposit-nudge" aria-label="Deposit onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Almost there</small><strong>Make your first deposit</strong><i></i></span><button type="button" ${state.user ? 'data-demo-deposit' : 'data-auth-open="login"'}>Deposit</button></section>
+    ${depositNudgeTemplate('desktop-deposit-nudge')}
     ${popularSportsTemplate()}
     <section class="rail-card trending"><h2>${t('Trending matches')}</h2>
       ${['st-george-bunna', 'liverpool-chelsea', 'al-ahly-esperance', 'barcelona-sevilla'].map((id, index) => { const event = eventById(id); return `<a href="/event/${event.id}" data-link><span><b>${event.home} vs ${event.away}</b><small>${index === 2 ? t('Live') : t('Match result')}</small></span><em class="${index === 2 ? 'negative' : ''}">${Number(event.odds.home).toFixed(2)}x</em><i aria-hidden="true">›</i></a>`; }).join('')}
@@ -702,7 +768,7 @@ function shelvesForRoute() {
 function homeTemplate() {
   return `<main id="main-content" class="shell-width page-main">
     <div class="home-grid">
-      <div class="main-feed">${featuredTemplate()}<div class="shelf-stack">${shelvesForRoute().map((shelf, index) => `${shelfTemplate(shelf)}${index === 1 ? footballHubTemplate() : ''}`).join('')}</div></div>
+      <div class="main-feed">${depositNudgeTemplate('mobile-deposit-nudge')}${featuredTemplate()}<div class="shelf-stack">${shelvesForRoute().map((shelf, index) => `${shelfTemplate(shelf)}${index === 1 ? footballHubTemplate() : ''}`).join('')}</div></div>
       ${railTemplate({ showTicket: false })}
     </div>
   </main>`;
@@ -808,6 +874,40 @@ function sportsNavigationTemplate() {
   </aside>`;
 }
 
+function sportsPillsTemplate() {
+  const pillItems = [sportsFilters[0], ...africaSportsCatalogue];
+  return `<div class="sports-filter-bar" aria-label="Quick sports filters">
+    <div class="sports-filter-pills">${pillItems.map(({ id, label, icon }) => `<button class="sports-filter-pill ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}"><span aria-hidden="true">${icon}</span><b>${t(label)}</b></button>`).join('')}</div>
+    <button class="sports-filter-open" type="button" data-sports-filter-open aria-label="Open all sports filters" aria-expanded="${state.sportsFilterPanelOpen}"><i></i><i></i><i></i></button>
+  </div>`;
+}
+
+function sportsFilterPanelTemplate() {
+  if (!state.sportsFilterPanelOpen) return '';
+  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}"><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b>${state.sportsFilter === id ? '<em aria-hidden="true">✓</em>' : ''}</button>`;
+  const groupTemplate = (group) => {
+    const expanded = state.expandedSports.includes(group.id);
+    const groupActive = state.sportsFilter === group.id || group.children?.some(({ id }) => state.sportsFilter === id);
+    if (!group.children?.length) return filterButton(group);
+    return `<div class="sports-catalogue-group ${expanded ? 'expanded' : ''} ${groupActive ? 'active' : ''}">
+      <button class="sports-nav-group-title" type="button" data-sports-group="${group.id}" aria-expanded="${expanded}"><span class="sports-catalogue-icon">${group.icon}</span><b>${t(group.label)}</b><span class="sports-group-chevron">›</span></button>
+      <div class="sports-nav-children">${group.children.map((item) => filterButton(item, true)).join('')}</div>
+    </div>`;
+  };
+  const mainSports = [sportsFilters[0], ...['football', 'basketball', 'boxing', 'cricket', 'tennis'].map((id) => africaSportsCatalogue.find((sport) => sport.id === id)).filter(Boolean)];
+  return `<div class="sports-filter-overlay" data-sports-filter-overlay>
+    <section class="sports-filter-panel" role="dialog" aria-modal="true" aria-labelledby="sports-filter-title">
+      <header><span></span><h2 id="sports-filter-title">${t('Sports')}</h2><button type="button" data-sports-filter-close aria-label="Close sports filters">×</button></header>
+      <div class="sports-filter-panel-scroll">
+        <div class="sports-filter-main" aria-label="Main sports">${mainSports.map((item) => filterButton(item)).join('')}</div>
+        <div class="sports-filter-panel-divider"></div>
+        <h3>All sports</h3>
+        <div class="sports-catalogue">${africaSportsCatalogue.map(groupTemplate).join('')}</div>
+      </div>
+    </section>
+  </div>`;
+}
+
 function sportsEventTemplate(event) {
   return `<article class="sports-event ${event.status === 'live' ? 'is-live' : ''}">
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
@@ -872,6 +972,7 @@ function sportsTemplate() {
     <div class="sports-layout">
       ${sportsNavigationTemplate()}
       <section class="sports-feed" aria-labelledby="sports-feed-title">
+        ${sportsPillsTemplate()}
         <div class="sports-feed-heading"><div><span>${t('Sportsbook')}</span><h1 id="sports-feed-title">${t(title)}</h1></div><span>${filtered.length} ${t('events')}</span></div>
         <div class="sports-event-list">${filtered.length ? filtered.map(sportsEventTemplate).join('') : `<div class="sports-empty"><h2>${t('No events available')}</h2><p>${t('Try another football filter.')}</p></div>`}</div>
       </section>
@@ -1136,8 +1237,24 @@ function notFoundTemplate() {
   return `<main id="main-content" class="shell-width simple-page"><div class="empty-state"><h1>${t('Page not found')}</h1><a href="/" data-link>${t('Back to home')}</a></div></main>`;
 }
 
+function bettingStateLabTemplate() {
+  return `<section class="bet-state-lab" aria-labelledby="bet-state-lab-title">
+    <header><div><span>DEMO STATE LAB</span><h2 id="bet-state-lab-title">Test betting exceptions</h2><p>Open each controlled state to review the customer message and recovery action.</p></div><span class="bet-state-lab-count">${bettingExceptionStates.length} states</span></header>
+    <div class="bet-state-grid">${bettingExceptionStates.map((exception) => `<button type="button" data-open-exception="${exception.id}"><strong>${escapeHtml(exception.label)}</strong><small>${escapeHtml(exception.tag)}</small><em>›</em></button>`).join('')}</div>
+  </section>`;
+}
+
+function demoStatePageTemplate() {
+  return `<main id="main-content" class="shell-width simple-page demo-state-page">
+    <a class="demo-back-link" href="/" data-link>← Back to Rovva</a>
+    <header class="demo-state-page-head"><span>INTERNAL DEMO TOOL</span><h1>Betting state controls</h1><p>Use these controlled states to review how Rovva responds when a fixed-odds bet cannot proceed normally.</p></header>
+    ${bettingStateLabTemplate()}
+  </main>`;
+}
+
 function routeTemplate() {
   const path = currentPath();
+  if (path === '/demo/states') return demoStatePageTemplate();
   if (path === '/search') return searchTemplate();
   if (path.startsWith('/event/')) return eventTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/login' || path === '/signup') return authTemplate(path.slice(1));
@@ -1156,6 +1273,17 @@ function footerTemplate() {
       <div><h2>${t('Company')}</h2><a href="/terms" data-link>${t('Terms')}</a><a href="/privacy" data-link>${t('Privacy')}</a><span>Roadmap</span></div></div>
     <div class="footer-legal"><span>Rovva © 2026</span><p>${t('Simulation only. No real-money wagering is available.')} Prices, scores and markets shown here are synthetic product-testing data.</p></div>
   </div></footer>`;
+}
+
+function mobileNavTemplate() {
+  const portfolioPath = state.user ? '/my-bets' : '/login';
+  const portfolioAttrs = state.user ? 'data-link' : 'data-auth-open="login"';
+  const portfolioValue = state.user ? `ETB ${Math.round(state.user.balance).toLocaleString('en-US')}` : 'ETB 0';
+  return `${state.mobileSearchOpen ? `<div class="mobile-search-panel"><form class="mobile-search-form" data-search-form role="search"><span aria-hidden="true">⌕</span><input name="q" aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus><button type="button" data-mobile-search-close aria-label="Close search">×</button></form></div>` : ''}<nav class="mobile-nav" aria-label="Mobile navigation">
+    <a href="/" ${activePath('/') ? 'class="active"' : ''} data-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-7Z"/><path d="M9 20v-5h6v5"/></svg><span>Home</span></a>
+    <button type="button" class="${state.mobileSearchOpen || currentPath() === '/search' ? 'active' : ''}" data-mobile-search aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.7"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
+    <a href="${portfolioPath}" ${portfolioAttrs} class="portfolio ${['/my-bets', '/wallet', '/profile'].some((path) => currentPath().startsWith(path)) ? 'active' : ''}"><em>${portfolioValue}</em><span>Portfolio</span></a>
+  </nav>`;
 }
 
 function setupRail() {
@@ -1263,6 +1391,27 @@ function setupFeaturedChart() {
     const index = Math.max(0, Math.min(history.length - 1, Math.round(pointX / 392 * (history.length - 1))));
     setPoint(index, index / Math.max(1, history.length - 1) * 392);
   });
+  let touchScrubbing = false;
+  const scrubFromTouch = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    const pointX = Math.max(0, Math.min(392, (clientX - rect.left) / rect.width * 440));
+    const index = Math.max(0, Math.min(history.length - 1, Math.round(pointX / 392 * (history.length - 1))));
+    setPoint(index, index / Math.max(1, history.length - 1) * 392);
+  };
+  svg.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch') return;
+    touchScrubbing = true;
+    svg.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+    scrubFromTouch(event.clientX);
+  }, { passive: false });
+  svg.addEventListener('pointermove', (event) => {
+    if (!touchScrubbing || event.pointerType !== 'touch') return;
+    event.preventDefault();
+    scrubFromTouch(event.clientX);
+  }, { passive: false });
+  svg.addEventListener('pointerup', (event) => { if (event.pointerType === 'touch') touchScrubbing = false; });
+  svg.addEventListener('pointercancel', () => { touchScrubbing = false; restore(); });
   svg.addEventListener('pointerleave', restore);
 }
 
@@ -1296,8 +1445,8 @@ function render(preserveScroll = true) {
   destroyEventChart = () => {};
   document.documentElement.lang = state.locale === 'am' ? 'am' : 'en';
   document.title = `Rovva — ${currentPath() === '/' ? 'Football, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
-  app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${state.selected.length ? `<button class="mobile-ticket" type="button" data-mobile-ticket>✦ ${state.selected.length}</button>` : ''}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}`;
-  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId));
+  app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
+  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException));
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
@@ -1311,12 +1460,77 @@ function render(preserveScroll = true) {
   document.querySelector('[data-header]')?.classList.toggle('scrolled', y > 4);
   if (state.authModalOpen) requestAnimationFrame(() => (document.querySelector('[autofocus]') || document.querySelector('[data-auth-close]'))?.focus());
   if (state.paymentModalOpen) requestAnimationFrame(() => document.querySelector('[data-payment-close]')?.focus());
+  if (state.betException) requestAnimationFrame(() => document.querySelector('[data-exception-close]')?.focus());
   if (state.transactionDetailId) requestAnimationFrame(() => document.querySelector('[data-transaction-close]')?.focus());
   if (state.betReviewOpen || state.receipt) requestAnimationFrame(() => document.querySelector('.bet-flow-modal button')?.focus());
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
 app.addEventListener('click', (event) => {
+  if (event.target.closest('[data-mobile-search]')) {
+    state.mobileSearchOpen = true;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-mobile-search-close]')) {
+    state.mobileSearchOpen = false;
+    render();
+    return;
+  }
+  const openException = event.target.closest('[data-open-exception]');
+  if (openException) {
+    state.betException = openException.dataset.openException;
+    state.betExceptionReturnPath = currentPath();
+    render();
+    return;
+  }
+  if (event.target.closest('[data-exception-close]') || event.target.matches('[data-exception-overlay]')) {
+    const returnPath = state.betExceptionReturnPath;
+    state.betException = null;
+    state.betExceptionReturnPath = null;
+    if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; }
+    render();
+    return;
+  }
+  const exceptionAction = event.target.closest('[data-exception-action]');
+  if (exceptionAction && state.betException) {
+    const exceptionId = state.betException;
+    const action = exceptionAction.dataset.exceptionAction;
+    const returnPath = state.betExceptionReturnPath;
+    state.betException = null;
+    state.betExceptionReturnPath = null;
+    if (action === 'primary') {
+      if (exceptionId === 'odds-changed') {
+        const selection = state.selected.at(-1);
+        if (selection) selection.odds = 2.25;
+        persistTicket();
+        if (selection && state.user && state.stake > 0) state.betReviewOpen = true;
+      } else if (exceptionId === 'insufficient-balance') {
+        state.paymentModalOpen = true;
+      } else if (exceptionId === 'minimum-stake') {
+        state.stake = 10;
+        persistTicket();
+      } else if (exceptionId === 'maximum-stake' || exceptionId === 'maximum-payout') {
+        state.stake = Math.min(500, Number(state.user?.balance || 500));
+        persistTicket();
+      } else if (exceptionId === 'duplicate-submission' || exceptionId === 'event-abandoned' || exceptionId === 'result-under-review') {
+        state.betTab = exceptionId === 'result-under-review' ? 'live' : 'open';
+        navigate('/my-bets');
+        return;
+      } else if (exceptionId === 'event-cancelled' || exceptionId === 'settlement-corrected') {
+        navigate('/wallet');
+        return;
+      } else if (exceptionId === 'account-restricted') {
+        navigate('/profile');
+        return;
+      } else {
+        showToast(exceptionId === 'quote-expired' ? 'Quote refreshed. Review the current odds before confirming.' : `${bettingExceptionStates.find((item) => item.id === exceptionId)?.label || 'State'} cleared. Review your selection and try again.`);
+      }
+    }
+    if (action === 'secondary' && returnPath && currentPath() !== returnPath) { navigate(returnPath); return; }
+    render();
+    return;
+  }
   const authOpen = event.target.closest('[data-auth-open]');
   if (authOpen) {
     event.preventDefault();
@@ -1410,8 +1624,9 @@ app.addEventListener('click', (event) => {
       render();
       return;
     }
-    if (state.stake <= 0) { showToast('Enter a stake greater than 0 ETB.'); return; }
-    if (state.stake > state.user.balance) { showToast(`Insufficient demo balance. Available: ${currency(state.user.balance)}.`); return; }
+    if (state.stake < 10) { state.betException = 'minimum-stake'; render(); return; }
+    if (state.stake > 500) { state.betException = 'maximum-stake'; render(); return; }
+    if (state.stake > state.user.balance) { state.betException = 'insufficient-balance'; render(); return; }
     state.betReviewOpen = true;
     render();
     return;
@@ -1604,6 +1819,15 @@ app.addEventListener('click', (event) => {
     const match = eventById(select.dataset.selectEvent);
     if (!match) return;
     const outcome = select.dataset.outcome;
+    const mobileMarketNavigation = window.matchMedia('(max-width: 700px)').matches && !currentPath().startsWith('/event/');
+    if (mobileMarketNavigation) {
+      state.stake = 0;
+      state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
+      state.focusedMarket = { eventId: match.id, outcome };
+      persistTicket();
+      navigate(`/event/${match.id}`);
+      return;
+    }
     if (['/', '/ethiopia', '/popular'].includes(currentPath())) {
       state.stake = 0;
       state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
@@ -1631,8 +1855,11 @@ app.addEventListener('click', (event) => {
     return;
   }
 
+  if (event.target.closest('[data-sports-filter-open]')) { state.sportsFilterPanelOpen = true; render(); return; }
+  if (event.target.closest('[data-sports-filter-close]') || event.target.matches('[data-sports-filter-overlay]')) { state.sportsFilterPanelOpen = false; render(); return; }
+
   const sportsFilter = event.target.closest('[data-sports-filter]');
-  if (sportsFilter) { state.sportsFilter = sportsFilter.dataset.sportsFilter; state.focusedMarket = null; render(); return; }
+  if (sportsFilter) { state.sportsFilter = sportsFilter.dataset.sportsFilter; state.focusedMarket = null; state.sportsFilterPanelOpen = false; render(); return; }
 
   const sportsGroup = event.target.closest('[data-sports-group]');
   if (sportsGroup) {
@@ -1671,7 +1898,6 @@ app.addEventListener('click', (event) => {
     return;
   }
   if (event.target.closest('[data-coming-soon]')) { showToast('The mobile application is planned after the web simulation is validated.'); return; }
-  if (event.target.closest('[data-mobile-ticket]')) { document.querySelector('.ticket-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
 
   const shelfButton = event.target.closest('[data-shelf-back], [data-shelf-forward]');
   if (shelfButton) {
@@ -1740,7 +1966,9 @@ app.addEventListener('submit', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.transactionDetailId) { state.transactionDetailId = null; render(); return; }
+  if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }
   if (event.key === 'Escape' && state.paymentModalOpen) { state.paymentModalOpen = false; render(); return; }
+  if (event.key === 'Escape' && state.sportsFilterPanelOpen) { state.sportsFilterPanelOpen = false; render(); return; }
   if (event.key === 'Escape' && state.authModalOpen) { state.authModalOpen = false; state.authStep = 'providers'; state.authError = ''; render(); return; }
   if (event.key === 'Escape' && state.betReviewOpen) { state.betReviewOpen = false; render(); return; }
   if (event.key === 'Escape' && state.receipt) { state.receipt = null; render(); return; }

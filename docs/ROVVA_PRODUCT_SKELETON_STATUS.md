@@ -68,6 +68,7 @@ The strongest current work is the **core customer betting path**. The largest im
 - Ethiopia-specific deposit-method modal covering telebirr, M-PESA, CBE Birr, local bank transfer and debit card, with all payment execution disabled in demo mode
 - Protected Wallet, My Bets and Profile routes with signed-out gates
 - Responsive layout foundations
+- Mobile bottom navigation with Home, Search and Portfolio destinations; Portfolio opens the authenticated My Bets/account area and Search opens the mobile search panel
 - Footer, support and responsible-gaming destinations
 - Offline-status messaging
 - Clear demo/synthetic-data labeling
@@ -126,6 +127,8 @@ The strongest current work is the **core customer betting path**. The largest im
 - Win, loss and void settlement simulation
 - Fake-wallet stake debits, winning credits and void reversals
 - Persistent transaction history linked to the bet ID
+- Dedicated `/demo/states` Betting State Lab with controlled odds-change, suspension, closure, expiry, balance, stake-limit, rejection, duplicate, pending, invalid-selection, schedule, cancellation, review and correction states
+- Automatic minimum-stake, maximum-stake and insufficient-balance validation before bet review
 
 ### Wallet history and receipts — Implemented locally
 
@@ -177,10 +180,10 @@ The following features may look functional but do not yet have the business syst
 - Bet accepted receipt — implemented
 - My Bets page with Open, Live and Settled tabs — implemented
 - Open, won, lost and void states — implemented
-- Odds-changed acceptance screen — still required
-- Bet rejected state with a specific reason — still required
-- Duplicate-submission protection state — still required
-- Under-review and corrected settlement states — still required
+- Odds-changed acceptance screen — implemented in the demo State Lab; lifecycle trigger still simulated
+- Bet rejected state with a specific reason — implemented in the demo State Lab; lifecycle trigger still simulated
+- Duplicate-submission protection state — implemented in the demo State Lab; lifecycle trigger still simulated
+- Under-review and corrected settlement states — implemented in the demo State Lab; provider-driven trigger still simulated
 - Live bet-progress view linked back to the match — still required
 - Detailed settlement explanation — still required
 
@@ -202,6 +205,9 @@ The following features may look functional but do not yet have the business syst
 - KYC-required placeholder state for future regulated operation
 
 ### Market and system states
+
+- **Implemented in the UI skeleton:** controlled demo state lab and recovery modals for the major customer-facing sportsbook exceptions
+- **Still simulated:** no provider-driven state changes, server-side quote locks or authoritative settlement engine
 
 - Loading and skeleton states
 - Empty states
@@ -292,9 +298,9 @@ Build one synthetic football 1X2 bet all the way through:
 
 ### Phase B — Add state coverage
 
-Implement the important loading, error, price-change, suspension, rejection, insufficient-balance, void and correction states.
+**Current status:** The customer-facing exception layer is now represented by a My Bets State Lab with 18 controlled states, recovery actions and automatic stake/balance validation. The remaining work is to connect these states to a more realistic simulated quote/settlement engine and add loading, reconnecting and provider-status screens.
 
-**Exit criterion:** Every major state can be deliberately opened and reviewed without waiting for a real external event.
+**Exit criterion:** Every major state can be deliberately opened and reviewed without waiting for a real external event, and the same states can be reached naturally from the simulated bet lifecycle.
 
 ### Phase C — Complete account and mobile foundations
 
@@ -369,11 +375,11 @@ Until these conditions are met, the prototype should be described as a **strong 
 
 ## 10. Immediate next milestone
 
-The next milestone is deliberate state coverage for the completed fake betting lifecycle:
+The next milestone is connecting the new exception UI to a deterministic simulated quote and settlement lifecycle:
 
 > From one match, deliberately trigger unchanged odds, changed odds, quote expiry, market suspension, insufficient balance, rejected submission, duplicate submission, void settlement and corrected settlement, with a clear recovery action for every state.
 
-This milestone tests whether the product remains understandable when conditions are imperfect. After it, the priority is the mobile bet-slip/bottom-sheet experience and cross-device accessibility QA.
+The State Lab now tests whether the product remains understandable when conditions are imperfect. The next implementation priority is the mobile bet-slip/bottom-sheet experience and cross-device accessibility QA, followed by natural exception triggers in the simulator.
 
 ---
 

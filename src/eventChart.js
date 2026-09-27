@@ -120,6 +120,29 @@ export function mountProbabilityChart(container, history) {
     tooltip.style.left = `${Math.max(8, Math.min(container.clientWidth - tooltipWidth - 8, point.x + (point.x > container.clientWidth * .68 ? -tooltipWidth - 14 : 14)))}px`;
     tooltip.classList.add('visible');
   };
+  const renderTouchScrub = (clientX) => {
+    const rect = container.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const index = Math.max(0, Math.min(history.length - 1, Math.round(x / Math.max(1, rect.width) * (history.length - 1))));
+    renderScrub(index, { x });
+  };
+  let touchScrubbing = false;
+  container.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch') return;
+    touchScrubbing = true;
+    container.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+    renderTouchScrub(event.clientX);
+  }, { passive: false });
+  container.addEventListener('pointermove', (event) => {
+    if (!touchScrubbing || event.pointerType !== 'touch') return;
+    event.preventDefault();
+    renderTouchScrub(event.clientX);
+  }, { passive: false });
+  container.addEventListener('pointerup', (event) => {
+    if (event.pointerType === 'touch') touchScrubbing = false;
+  });
+  container.addEventListener('pointercancel', () => { touchScrubbing = false; restore(); });
   chart.subscribeCrosshairMove((parameter) => {
     if (!parameter.point || parameter.time == null || parameter.point.x < 0 || parameter.point.x > container.clientWidth) {
       cancelAnimationFrame(frame);

@@ -85,6 +85,8 @@ img, svg { display:block; max-width:100%; }
 .category-nav a.active::after { content:""; position:absolute; inset-inline:0; bottom:0; height:3px; border-radius:3px 3px 0 0; background:#f4f6fb; }
 .demo-status { flex:none; display:flex; align-items:center; gap:9px; color:#778195; font:500 11px Inter,monospace; letter-spacing:.08em; text-transform:uppercase; }
 .demo-status span { width:7px; height:7px; border-radius:50%; background:var(--warning); box-shadow:0 0 11px var(--warning); }
+.demo-status a { color:#9aa8d7; font-size:10px; letter-spacing:.02em; text-transform:none; text-decoration:underline; text-underline-offset:3px; }
+.demo-status a:hover { color:#dce3ff; }
 
 .settings-menu { position:absolute; right:0; top:48px; z-index:80; width:300px; padding:8px; border:1px solid var(--border-subtle); border-radius:18px; background:#20232c; box-shadow:0 24px 70px rgba(0,0,0,.5); }
 .account-menu { position:absolute; right:0; top:48px; z-index:80; width:284px; padding:8px; border:1px solid var(--border-subtle); border-radius:18px; background:#20232c; box-shadow:0 24px 70px rgba(0,0,0,.5); }
@@ -174,7 +176,7 @@ img, svg { display:block; max-width:100%; }
 .featured-chart-legend i { width:6px; height:6px; flex:none; border-radius:50%; background:var(--series-color); box-shadow:0 0 8px var(--series-color); }
 .featured-chart-legend b { max-width:76px; overflow:hidden; font-weight:500; text-overflow:ellipsis; }
 .featured-chart-legend strong { color:#e8ebf2; font:700 11px Inter,monospace; }
-.featured-chart-svg { width:100%; height:154px; overflow:visible; }
+.featured-chart-svg { width:100%; height:154px; overflow:visible; touch-action:none; }
 .featured-chart-svg line { stroke:#303540; stroke-width:1; stroke-dasharray:2 4; }
 .featured-chart-svg text { fill:#818b9a; font:10px Inter,monospace; }
 .featured-chart-svg path { fill:none; vector-effect:non-scaling-stroke; stroke-linejoin:round; stroke-linecap:round; }
@@ -241,6 +243,8 @@ img, svg { display:block; max-width:100%; }
 .market-shelf { min-width:0; }
 .shelf-heading { height:48px; display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:8px; }
 .shelf-heading h2 { margin:0; font-size:18px; line-height:1.1; letter-spacing:-.025em; }
+.shelf-title-link { display:inline-flex; border-radius:5px; }
+.shelf-title-link:hover h2 { color:#8fa7ff; }
 .shelf-heading>div>span { display:block; margin-top:5px; color:#8993a3; font-size:12px; }
 .shelf-actions { display:flex; align-items:center; gap:7px; }
 .shelf-actions>a { margin-right:7px; color:#9da6b4; font-size:12px; }
@@ -296,6 +300,7 @@ img, svg { display:block; max-width:100%; }
 .deposit-nudge i { width:75%; height:3px; margin-top:4px; border-radius:99px; background:linear-gradient(90deg,#4168ff 0 72%,#343a46 72%); }
 .deposit-nudge button { height:38px; padding:0 13px; border:1px solid #444a57; border-radius:10px; background:#242831; color:#f0f2f6; font-size:11px; font-weight:750; }
 .deposit-nudge button:hover { border-color:#6378d8; background:#2a3040; }
+.mobile-deposit-nudge { display:none; }
 .rail-card,.demo-notice,.ticket-card { overflow:hidden; border:1px solid var(--border-subtle); border-radius:var(--radius-card); background:var(--surface-card); }
 .rail-card { padding:16px 0 10px; }
 .rail-card h2 { margin:0; padding:0 18px 8px; color:#8f99aa; font:600 9px Inter,monospace; letter-spacing:.11em; text-transform:uppercase; }
@@ -395,6 +400,33 @@ img, svg { display:block; max-width:100%; }
 /* Sports discovery shell */
 .sports-page { padding-top:34px; padding-bottom:82px; }
 .sports-layout { display:grid; grid-template-columns:205px minmax(0,1fr) 340px; gap:28px; align-items:start; }
+.sports-filter-bar { min-width:0; display:none; grid-template-columns:minmax(0,1fr) 46px; align-items:center; gap:10px; margin-bottom:27px; }
+.sports-filter-pills { min-width:0; display:flex; gap:9px; overflow-x:auto; padding:3px 1px 5px; scrollbar-width:none; overscroll-behavior-inline:contain; -webkit-overflow-scrolling:touch; }
+.sports-filter-pills::-webkit-scrollbar { display:none; }
+.sports-filter-pill { min-width:max-content; height:44px; display:flex; align-items:center; gap:9px; padding:0 17px; border:1px solid transparent; border-radius:999px; background:#1c2028; color:#aeb5c2; font-size:13px; }
+.sports-filter-pill:hover { background:#242934; color:#f2f4f8; }
+.sports-filter-pill.active { border-color:#434b5b; background:#11151b; box-shadow:0 0 0 3px #252a34; color:#f5f7fb; }
+.sports-filter-pill span { font-size:17px; line-height:1; }
+.sports-filter-pill:first-child span { color:var(--negative); font-size:13px; text-shadow:0 0 10px var(--negative); }
+.sports-filter-pill b { font-weight:650; }
+.sports-filter-open { width:46px; height:46px; display:grid; place-content:center; gap:4px; padding:0; border:0; border-radius:50%; background:#20242d; }
+.sports-filter-open:hover { background:#2a2f3a; }
+.sports-filter-open i { position:relative; width:20px; height:2px; border-radius:2px; background:#eef1f6; }
+.sports-filter-open i:first-child { width:22px; }
+.sports-filter-open i:nth-child(2) { width:15px; justify-self:center; }
+.sports-filter-open i:last-child { width:8px; justify-self:center; }
+.sports-filter-overlay { position:fixed; inset:0; z-index:190; display:grid; place-items:center; padding:24px; background:rgba(2,5,9,.78); backdrop-filter:blur(4px); animation:auth-fade-in .16s ease-out; }
+.sports-filter-panel { width:min(100%,540px); max-height:min(760px,calc(100dvh - 48px)); display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden; border:1px solid #3a3f4a; border-radius:26px; background:#1d2028; box-shadow:0 28px 90px rgba(0,0,0,.64); animation:auth-rise-in .2s ease-out; }
+.sports-filter-panel>header { min-height:82px; display:grid; grid-template-columns:54px 1fr 54px; align-items:center; padding:0 22px; border-bottom:1px solid #343944; }
+.sports-filter-panel>header h2 { margin:0; font-size:22px; text-align:center; }
+.sports-filter-panel>header button { width:48px; height:48px; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:#292e38; color:#f4f6fa; font:300 38px/1 Inter,sans-serif; }
+.sports-filter-panel-scroll { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:20px 24px 30px; scrollbar-color:#4a5160 transparent; scrollbar-width:thin; }
+.sports-filter-main { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.sports-filter-main .sports-nav-item { min-height:50px; }
+.sports-filter-panel-divider { height:1px; margin:18px 0; background:#363b46; }
+.sports-filter-panel h3 { margin:0 12px 9px; color:#858e9e; font-size:11px; font-weight:650; letter-spacing:.08em; text-transform:uppercase; }
+.sports-filter-panel .sports-nav-item { grid-template-columns:28px minmax(0,1fr) 24px; }
+.sports-filter-panel .sports-nav-item em { color:#f4f6fa; font-size:16px; font-style:normal; text-align:center; }
 .sports-navigation { min-width:0; color:var(--text-secondary); }
 .sports-nav-mobile-label { display:none; }
 .sports-nav-primary,.sports-catalogue { display:grid; gap:4px; }
@@ -567,6 +599,7 @@ img, svg { display:block; max-width:100%; }
 .live-score-row b { color:#f3f5f8; text-align:right; font:750 19px Inter,monospace; }
 .event-chart-card,.event-center-card,.more-markets-card { overflow:hidden; border:0; border-radius:0; background:transparent; }
 .event-chart-card { padding:12px 0 8px; border-top:1px solid var(--border-faint); }
+.event-chart-card .event-chart { touch-action:none; }
 .event-section-head { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; }
 .event-section-head>div:first-child>span,.market-panel>div:first-child>div>span { display:block; margin-bottom:7px; color:#818c9e; font:650 9px Inter,monospace; letter-spacing:.12em; text-transform:uppercase; }
 .event-section-head h2 { margin:0; font-size:19px; letter-spacing:-.035em; }
@@ -833,6 +866,25 @@ img, svg { display:block; max-width:100%; }
 .bets-tabs button.active { color:#f0f2f6; }
 .bets-tabs button.active::after { background:#f0f2f6; }
 .bets-tabs button span { min-width:21px; padding:3px 6px; border-radius:99px; background:#242831; color:#aab2bf; font:700 10px Inter,monospace; }
+.bet-state-lab { margin-top:28px; padding:20px; border:1px solid #303642; border-radius:18px; background:#171a21; }
+.bet-state-lab>header { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:16px; }
+.bet-state-lab>header span:first-child { color:#8fa4ff; font:700 10px Inter,monospace; letter-spacing:.11em; }
+.bet-state-lab h2 { margin:7px 0 5px; color:#eef1f5; font-size:18px; letter-spacing:-.025em; }
+.bet-state-lab p { margin:0; color:#8f99a9; font-size:12px; line-height:1.45; }
+.bet-state-lab-count { flex:none; padding:6px 9px; border-radius:99px; background:#242936; color:#aeb8c9; font:650 10px Inter,monospace; }
+.bet-state-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.bet-state-grid button { position:relative; min-width:0; display:grid; gap:4px; padding:12px 28px 11px 12px; border:1px solid #303642; border-radius:11px; background:#20242d; color:#e5e9f0; text-align:left; }
+.bet-state-grid button:hover { border-color:#6177e8; background:#252b3a; }
+.bet-state-grid strong { overflow:hidden; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.bet-state-grid small { overflow:hidden; color:#8792a4; font-size:9px; text-overflow:ellipsis; white-space:nowrap; }
+.bet-state-grid em { position:absolute; top:50%; right:10px; transform:translateY(-50%); color:#758195; font:400 20px/1 Inter,sans-serif; font-style:normal; }
+.demo-state-page { padding-top:42px; padding-bottom:80px; }
+.demo-back-link { display:inline-flex; margin-bottom:24px; color:#aeb9ff; font-size:13px; font-weight:650; }
+.demo-state-page-head { max-width:650px; }
+.demo-state-page-head>span { color:#8fa4ff; font:700 10px Inter,monospace; letter-spacing:.12em; }
+.demo-state-page-head h1 { margin:9px 0 8px; font-size:36px; letter-spacing:-.045em; }
+.demo-state-page-head p { margin:0; color:#8f99a9; font-size:14px; line-height:1.55; }
+.demo-state-page>.bet-state-lab { max-width:900px; margin-top:28px; }
 .bets-table { overflow:visible; }
 .bets-table-head,.bets-table-row { display:grid; grid-template-columns:minmax(220px,1.6fr) minmax(120px,.9fr) minmax(95px,.65fr) minmax(120px,.8fr) minmax(105px,.7fr); align-items:center; gap:14px; }
 .bets-table-head { min-height:48px; padding:0 8px; border-bottom:1px solid #303540; color:#939dac; font-size:11px; }
@@ -884,7 +936,7 @@ img, svg { display:block; max-width:100%; }
 .footer-legal { display:flex; align-items:flex-start; justify-content:space-between; gap:40px; margin-top:52px; padding-top:24px; border-top:1px solid var(--border-faint); color:#687386; font-size:9px; line-height:1.55; }
 .footer-legal p { max-width:760px; margin:0; }
 
-.mobile-ticket { display:none; position:fixed; z-index:45; right:18px; bottom:18px; width:50px; height:50px; border:0; border-radius:50%; background:var(--accent); box-shadow:0 10px 30px rgba(17,43,145,.5); font-weight:700; }
+.mobile-nav,.mobile-search-panel { display:none; }
 .toast { position:fixed; z-index:120; left:50%; bottom:24px; max-width:min(90vw,560px); transform:translateX(-50%); padding:12px 17px; border:1px solid #4e5f9c; border-radius:12px; background:#20283c; box-shadow:0 15px 50px rgba(0,0,0,.45); color:#f2f5fa; font-size:12px; }
 
 /* Unified account entry */
@@ -944,10 +996,10 @@ body.modal-open { overflow:hidden; }
 .payment-modal>small { display:block; margin:19px 6px 0; color:#778195; font-size:9px; line-height:1.5; text-align:center; }
 .bet-flow-overlay { position:fixed; inset:0; z-index:185; display:grid; place-items:center; padding:24px; background:rgba(2,5,9,.84); backdrop-filter:blur(3px); animation:auth-fade-in .16s ease-out; }
 .bet-flow-modal { position:relative; width:min(100%,470px); padding:38px; border:1px solid rgba(83,88,101,.5); border-radius:25px; background:#20232c; box-shadow:0 28px 90px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.04); animation:auth-rise-in .2s ease-out; }
-.bet-flow-close { position:absolute; top:17px; right:18px; width:34px; height:34px; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:transparent; color:#eef1f6; font:300 29px/1 Inter,sans-serif; }
+.bet-flow-close { position:absolute; top:16px; left:17px; z-index:2; width:46px; height:46px; display:grid; place-items:center; padding:0; border:1px solid #414957; border-radius:50%; background:#292e39; color:#f4f6fa; font:300 38px/42px Inter,sans-serif; }
 .bet-flow-close:hover { background:#2b2f39; }
 .bet-flow-modal>span { color:#7f91e8; font:650 9px Inter,monospace; letter-spacing:.1em; text-transform:uppercase; }
-.bet-flow-modal h2 { margin:9px 0 6px; font-size:26px; letter-spacing:-.04em; }
+.bet-flow-modal h2 { margin:9px 0 6px; color:#f0f2f6; font-size:26px; letter-spacing:-.04em; }
 .bet-flow-modal>p { margin:0; color:#a3acba; font-size:12px; }
 .bet-review-pick,.receipt-selection { min-height:76px; display:flex; align-items:center; justify-content:space-between; gap:16px; margin:24px 0 16px; padding:15px 17px; border:1px solid #3d4350; border-radius:15px; background:#252933; }
 .bet-review-pick>div { display:grid; gap:6px; }
@@ -961,8 +1013,31 @@ body.modal-open { overflow:hidden; }
 .bet-flow-modal .bet-review-note { margin:0 0 21px; padding:11px 13px; border-radius:10px; background:#1a1d24; color:#8f99a9; font-size:10px; line-height:1.5; }
 .bet-flow-primary,.bet-flow-secondary { width:100%; height:50px; border-radius:12px; font-size:13px; font-weight:750; }
 .bet-flow-primary { border:0; background:var(--accent); color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 4px 0 #1d328f; }
+.bet-review-primary { background:#16b86f; box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 4px 0 #087441; }
+.bet-review-primary:hover { background:#1bc97a; }
 .bet-flow-secondary { margin-top:11px; border:1px solid #414754; background:#252933; color:#d8dde6; }
 .bet-flow-modal>small { display:block; margin-top:18px; color:#778195; font-size:9px; line-height:1.5; text-align:center; }
+.exception-overlay { position:fixed; inset:0; z-index:190; display:grid; place-items:center; padding:24px; background:rgba(2,5,9,.84); backdrop-filter:blur(4px); animation:auth-fade-in .16s ease-out; }
+.exception-modal { position:relative; width:min(100%,470px); padding:36px 38px 28px; border:1px solid rgba(83,88,101,.58); border-radius:25px; background:#20232c; box-shadow:0 28px 90px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.04); text-align:center; animation:auth-rise-in .2s ease-out; }
+.exception-close { position:absolute; top:14px; right:14px; z-index:2; width:48px; height:48px; display:grid; place-items:center; padding:0; border:1px solid #3c4351; border-radius:50%; background:#292e39; color:#f4f6fa; font:300 40px/42px Inter,sans-serif; }
+.exception-close:hover { background:#2b2f39; }
+.exception-kicker { color:#8fa4ff; font:700 10px Inter,monospace; letter-spacing:.1em; text-transform:uppercase; }
+.exception-symbol { width:58px; height:58px; display:grid; place-items:center; margin:16px auto 17px; border:1px solid rgba(132,151,255,.34); border-radius:18px; background:#252b3a; color:#a9b9ff; font:700 28px/1 Inter,sans-serif; }
+.exception-modal h2 { margin:0 0 8px; color:#f0f2f6; font-size:26px; letter-spacing:-.04em; }
+.exception-modal>p { margin:0 auto; max-width:380px; color:#a3acba; font-size:13px; line-height:1.55; }
+.exception-odds-change { display:flex; align-items:center; justify-content:center; gap:18px; margin:22px 0 4px; padding:14px; border:1px solid #3b4250; border-radius:13px; background:#252933; color:#8f99a9; font-size:11px; }
+.exception-odds-change span { display:grid; gap:5px; }
+.exception-odds-change strong { color:#f0f2f6; font:750 18px Inter,monospace; }
+.exception-odds-change b { color:#8fa4ff; font-size:18px; }
+.exception-balance { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:22px 0 4px; padding:14px; border:1px solid #3b4250; border-radius:13px; background:#252933; }
+.exception-balance span { color:#8f99a9; font-size:11px; }
+.exception-balance strong { color:#f0f2f6; font:750 15px Inter,monospace; }
+.exception-limit-card { display:grid; gap:5px; margin:22px 0 4px; padding:15px 16px; border:1px solid #3d4658; border-radius:14px; background:#252a36; text-align:left; }
+.exception-limit-card span { color:#aeb7c8; font-size:12px; font-weight:600; }
+.exception-limit-card strong { color:#f3f5f9; font:750 22px Inter,monospace; }
+.exception-limit-card small { color:#7f8b9e; font-size:10px; }
+.exception-actions { margin-top:23px; }
+.exception-modal>small { display:block; margin-top:18px; color:#778195; font-size:9px; line-height:1.5; }
 .receipt-modal { text-align:center; }
 .receipt-check { width:62px; height:62px; display:grid; place-items:center; margin:0 auto 19px; border-radius:50%; background:rgba(24,195,121,.15); border:1px solid rgba(24,195,121,.45); color:var(--positive); font-size:28px; font-weight:800; }
 .receipt-selection { text-align:left; }
@@ -984,7 +1059,6 @@ body.modal-open { overflow:hidden; }
   .rail-sticky { position:static; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding-bottom:50px; }
   .rail-sticky.bet-slip-rail { position:static; top:auto; }
   .rail-sticky>*:first-child,.rail-sticky>.mobile-promo,.rail-sticky>.deposit-nudge { grid-column:1/-1; }
-  .mobile-ticket { display:grid; place-items:center; }
   .result-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sports-layout { grid-template-columns:180px minmax(0,1fr); }
   .sports-bet-column { position:static; grid-column:2; }
@@ -1001,13 +1075,8 @@ body.modal-open { overflow:hidden; }
   .featured-match { min-height:380px; }
   .shelf-track { padding-right:84px; -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 78px),transparent 100%); mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 78px),transparent 100%); }
   .event-card { flex-basis:calc((100vw - 96px)/2); min-width:300px; }
-  .sports-layout { grid-template-columns:1fr; }
-  .sports-navigation { position:static; display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
-  .sports-navigation::-webkit-scrollbar { display:none; }
-  .sports-nav-primary { display:flex; gap:8px; }
-  .sports-nav-divider,.sports-catalogue { display:none; }
-  .sports-nav-item,.sports-nav-item.nested { width:auto; min-width:max-content; min-height:38px; padding:0 12px; grid-template-columns:auto auto; }
-  .sports-bet-column { grid-column:auto; }
+  .sports-layout { grid-template-columns:180px minmax(0,1fr); }
+  .sports-bet-column { grid-column:2; }
   .event-overview-grid { grid-template-columns:1fr; }
   .my-bets-page { grid-template-columns:1fr; }
   .bets-account-sidebar { grid-template-columns:minmax(0,1.3fr) minmax(230px,.7fr); }
@@ -1016,26 +1085,61 @@ body.modal-open { overflow:hidden; }
 }
 
 @media (max-width:700px) {
-  :root { --header-height:68px; --shell-pad:15px; }
-  .site-header { height:68px; }
+  :root { --header-height:112px; --shell-pad:15px; }
+  body { padding-bottom:78px; }
+  .site-header { height:112px; }
   .header-primary { min-height:68px; }
-  .header-secondary,.search,.language-select,.login-button { display:none; }
+  .search,.language-select,.login-button { display:none; }
+  .header-secondary { width:100%; height:44px; display:block; padding-right:0; overflow:hidden; }
+  .header-secondary .demo-status { display:none; }
+  .category-nav { width:100%; min-width:0; gap:24px; overflow-x:auto; overflow-y:hidden; padding-right:15px; scrollbar-width:none; overscroll-behavior-inline:contain; -webkit-overflow-scrolling:touch; }
+  .category-nav a { flex:0 0 auto; height:44px; font-size:14px; }
   .signup-button { padding:10px 14px; }
   .account-summary,.notification-button { display:none; }
   .deposit-button { min-width:0; height:38px; padding:0 12px; font-size:12px; }
   .account-button { width:38px; height:38px; }
+  .mobile-nav { position:fixed; right:0; bottom:0; left:0; z-index:70; display:grid; grid-template-columns:repeat(3,1fr); min-height:76px; padding:8px 16px max(8px, env(safe-area-inset-bottom)); border-top:1px solid #2a2e37; background:rgba(10,14,19,.96); box-shadow:0 -12px 30px rgba(0,0,0,.25); backdrop-filter:blur(18px); }
+  .mobile-nav a,.mobile-nav button { position:relative; display:flex; min-width:0; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:0; background:transparent; color:#929baa; font-size:14px; font-weight:600; }
+  .mobile-nav svg { width:26px; height:26px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; }
+  .mobile-nav a.active,.mobile-nav button.active { color:#4e72ff; }
+  .mobile-nav a.active::before,.mobile-nav button.active::before { content:""; position:absolute; top:-8px; width:34px; height:3px; border-radius:99px; background:#4e72ff; }
+  .mobile-nav em { margin-top:-3px; color:var(--positive); font:700 10px Inter,monospace; font-style:normal; }
+  .mobile-nav .portfolio { gap:6px; }
+  .mobile-nav .portfolio em { margin:0; color:#aeb5c4; font:700 16px/1 Inter,monospace; }
+  .mobile-nav .portfolio span { font-size:14px; }
+  .mobile-search-panel { position:fixed; right:0; bottom:76px; left:0; z-index:69; display:block; padding:10px 15px; border-top:1px solid #303540; background:rgba(10,14,19,.98); box-shadow:0 -10px 25px rgba(0,0,0,.25); }
+  .mobile-search-form { display:flex; align-items:center; gap:9px; height:46px; padding:0 10px; border:1px solid #47557f; border-radius:12px; background:#1c202a; }
+  .mobile-search-form>span { color:#aab3c2; font-size:24px; line-height:1; transform:rotate(-20deg); }
+  .mobile-search-form input { width:100%; min-width:0; border:0; outline:0; background:transparent; color:var(--text-primary); font-size:15px; }
+  .mobile-search-form input::placeholder { color:#747c8d; }
+  .mobile-search-form button { width:30px; height:30px; flex:none; border:0; border-radius:50%; background:#2b303b; color:#f0f2f6; font-size:22px; line-height:1; }
   .auth-modal-overlay { align-items:end; padding:12px; }
   .auth-modal { width:100%; padding:39px 22px 28px; border-radius:24px; }
   .payment-modal-overlay { align-items:end; padding:12px; }
   .payment-modal { width:100%; max-height:calc(100dvh - 24px); padding:19px 16px 21px; border-radius:24px; }
   .payment-method { min-height:68px; grid-template-columns:48px minmax(0,1fr) 20px; padding:8px 10px 8px 8px; }
   .payment-mark { width:46px; height:46px; }
+  .sports-layout { grid-template-columns:1fr; }
+  .sports-navigation { display:none; }
+  .sports-filter-bar { display:grid; }
+  .sports-filter-pills { padding-inline:10px; scroll-padding-inline:18px; -webkit-mask-image:linear-gradient(to right,transparent 0,#000 22px,#000 calc(100% - 28px),transparent 100%); mask-image:linear-gradient(to right,transparent 0,#000 22px,#000 calc(100% - 28px),transparent 100%); }
+  .sports-bet-column { grid-column:auto; }
+  .sports-filter-overlay { align-items:end; padding:10px; }
+  .sports-filter-panel { position:relative; width:100%; height:min(58dvh,560px); max-height:calc(100dvh - 20px); border-radius:26px 26px 12px 12px; }
+  .sports-filter-panel::before { content:""; position:absolute; z-index:2; top:10px; left:50%; width:42px; height:5px; transform:translateX(-50%); border-radius:99px; background:#454b58; }
+  .sports-filter-panel>header { min-height:74px; padding:7px 16px 0; }
+  .sports-filter-panel-scroll { padding:16px 18px 28px; }
+  .sports-filter-main { grid-template-columns:1fr; }
   .bet-flow-overlay { align-items:end; padding:12px; }
-  .bet-flow-modal { width:100%; max-height:calc(100dvh - 24px); overflow-y:auto; padding:32px 22px 25px; border-radius:24px; }
+  .bet-flow-modal { width:100%; max-height:calc(100dvh - 24px); overflow-y:auto; padding:78px 22px 25px; border-radius:24px; }
+  .exception-overlay { align-items:end; padding:12px; }
+  .exception-modal { width:100%; max-height:calc(100dvh - 24px); overflow-y:auto; padding:32px 22px 25px; border-radius:24px; }
   .auth-modal-mark { width:62px; height:62px; margin-bottom:19px; border-radius:17px; }
   .auth-modal h2 { font-size:24px; }
   .brand { font-size:18px; }
   .page-main { padding-top:18px; }
+  .mobile-deposit-nudge { display:grid; margin-bottom:16px; }
+  .desktop-deposit-nudge { display:none; }
   .featured-match { min-height:0; padding:20px 18px 0; }
   .featured-head h1 { font-size:23px; }
   .featured-body { min-height:0; grid-template-columns:1fr; padding:24px 0; }
@@ -1051,6 +1155,7 @@ body.modal-open { overflow:hidden; }
   .shelf-track { padding-right:50px; -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 46px),transparent 100%); mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 46px),transparent 100%); }
   .event-card { flex-basis:calc(100vw - 70px); min-width:0; }
   .rail-sticky { grid-template-columns:1fr; }
+  .rail-sticky>.deposit-nudge { order:-1; }
   .rail-sticky>*:first-child,.rail-sticky>.mobile-promo,.rail-sticky>.deposit-nudge { grid-column:auto; }
   .result-grid { grid-template-columns:1fr; }
   .result-grid .event-card { min-width:0; }
@@ -1099,6 +1204,10 @@ body.modal-open { overflow:hidden; }
   .bets-tabs { gap:12px; overflow-x:auto; scrollbar-width:none; }
   .bets-tabs::-webkit-scrollbar { display:none; }
   .bets-tabs button { flex:none; }
+  .bet-state-lab { margin-top:22px; padding:16px; }
+  .bet-state-lab>header { display:block; }
+  .bet-state-lab-count { display:inline-flex; margin-top:11px; }
+  .bet-state-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .bets-table-head { display:none; }
   .bets-table-row { grid-template-columns:1fr 1fr; gap:16px 12px; min-height:0; padding:18px 4px; }
   .bets-match-cell { grid-column:1/-1; }

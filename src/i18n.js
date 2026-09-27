@@ -56,6 +56,7 @@ const amharic = {
   'Decimal': 'ዴሲማል',
   'Theme': 'ገጽታ',
   'Dark': 'ጨለማ',
+  'Light': 'ብሩህ',
   'Language': 'ቋንቋ',
   'Open menu': 'ምናሌ ክፈት',
   'Previous': 'ቀዳሚ',

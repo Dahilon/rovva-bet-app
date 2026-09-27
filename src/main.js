@@ -1,6 +1,6 @@
 import './style.css';
 import depositCoin from './assets/deposit.webp';
-import { eventById, events, outcomeLabel, shelves } from './data.js';
+import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, rovvaDataProvider, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { mountProbabilityChart } from './eventChart.js';
 
@@ -47,9 +47,91 @@ const savedTransactions = [...migratedTransactions, ...demoFundingTransactions.f
   .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 localStorage.setItem('rovva-transactions', JSON.stringify(savedTransactions));
 
+const demoGroups = [
+  { id: 'group-city', name: 'City Group', tone: 'orange', visibility: 'public', description: 'Addis-based group backing Ethiopian Premier League favorites.', memberCount: 24, code: 'CITY24', winRate: 64, streak: '7-day streak', joined: true, owner: true,
+    profit: { '24h': 1284.6, '7d': 4820.2, '30d': 18640.9, all: 51420.35 },
+    members: [
+      { id: 'yared', name: 'Yared', handle: '@yared', pnl: 746.8 },
+      { id: 'sara', name: 'Sara K', handle: '@sarak', pnl: 267.1 },
+      { id: 'nati', name: 'Nati', handle: '@natimekonnen', pnl: 108.5 },
+      { id: 'you', name: 'You', handle: '@you', pnl: 0 },
+      { id: 'biniam', name: 'Biniam', handle: '@biniamg', pnl: -48.1 },
+      { id: 'hana', name: 'Hana', handle: '@hana_h', pnl: -192.9 },
+    ] },
+  { id: 'group-nairobi', name: 'Nairobi Sharpies', tone: 'blue', visibility: 'public', description: 'Cross-border group tracking CAF and English form.', memberCount: 38, code: 'NRB38', winRate: 58, streak: '4-win run', joined: false, owner: false,
+    profit: { '24h': 612.3, '7d': 2110.4, '30d': 7420.8, all: 22340.6 },
+    members: [
+      { id: 'aisha', name: 'Aisha', handle: '@aisha_b', pnl: 421.7 },
+      { id: 'kibet', name: 'Kibet', handle: '@kibet_j', pnl: 190.2 },
+      { id: 'wanjiru', name: 'Wanjiru', handle: '@wanjiru', pnl: 64.9 },
+      { id: 'otieno', name: 'Otieno', handle: '@otieno', pnl: -64.4 },
+    ] },
+  { id: 'group-bole', name: 'Bole Bullies', tone: 'green', visibility: 'private', description: 'Small private group for close friends only.', memberCount: 17, code: 'BOLE17', winRate: 66, streak: 'Top local group', joined: true, owner: false,
+    profit: { '24h': 388.9, '7d': 1560.3, '30d': 5290.1, all: 14980.25 },
+    members: [
+      { id: 'meklit', name: 'Meklit', handle: '@meklit_t', pnl: 312.5 },
+      { id: 'you', name: 'You', handle: '@you', pnl: 0 },
+      { id: 'dawit', name: 'Dawit', handle: '@dawitb', pnl: -21.3 },
+    ] },
+];
+const generatedGroupNames = [
+  'Merkato', 'Bole', 'Addis', 'Sheger', 'Abay', 'Awash', 'Lucy', 'Ethio', 'Habesha', 'Kibera', 'Kilimani', 'Mombasa', 'Nile', 'Red Sea', 'Atlas', 'Nairobi', 'Gondar', 'Hawassa', 'Dire',
+].flatMap((place) => ['Analysts', 'United', 'Collective'].map((suffix) => `${place} ${suffix}`));
+const generatedMemberNames = ['Samson', 'Rahel', 'Tomas', 'Liya', 'Eden', 'Amanuel', 'Saba', 'Miki', 'Noah'];
+const generatedGroups = generatedGroupNames.map((name, index) => {
+  const number = index + 1;
+  const profit24h = Math.round((560 - index * 7.35 + (index % 4) * 12.5) * 100) / 100;
+  const members = Array.from({ length: 3 }, (_, memberIndex) => {
+    const member = generatedMemberNames[(index + memberIndex) % generatedMemberNames.length];
+    return { id: `${member.toLowerCase()}-${number}-${memberIndex}`, name: member, handle: `@${member.toLowerCase()}${number}`, pnl: Math.round((profit24h / (memberIndex + 2)) * (memberIndex === 2 ? -.16 : .45) * 100) / 100 };
+  });
+  return {
+    id: `group-demo-${number}`, name, tone: ['orange', 'blue', 'green', 'purple'][index % 4], visibility: 'public',
+    description: 'Community group tracking football picks and weekly form across East Africa.', memberCount: 8 + (index * 7) % 43,
+    code: `RV${String(number).padStart(3, '0')}`, winRate: 49 + index % 18, streak: index % 5 === 0 ? 'On a 4-win run' : `${2 + index % 7}-day streak`, joined: false, owner: false,
+    profit: { '24h': profit24h, '7d': Math.round(profit24h * (3.1 + index % 4) * 100) / 100, '30d': Math.round(profit24h * (10.5 + index % 6) * 100) / 100, all: Math.round(profit24h * (30 + index * 1.7) * 100) / 100 },
+    members,
+  };
+});
+const allDemoGroups = [...demoGroups, ...generatedGroups];
+const avatarGradientCount = 8;
+const avatarGradientClass = (identity = '') => {
+  let hash = 0;
+  for (const character of String(identity)) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  return `avatar-gradient-${hash % avatarGradientCount}`;
+};
+const randomAvatarGradientClass = () => `avatar-gradient-${Math.floor(Math.random() * avatarGradientCount)}`;
+const userAvatarGradientClass = () => state.user?.avatarGradient || avatarGradientClass(state.user?.id || state.user?.name || 'rovva-user');
+const groupPersonAvatarGradientClass = (group, name) => {
+  if (name === state.user?.name) return userAvatarGradientClass();
+  return avatarGradientClass(group?.members?.find((member) => member.name === name)?.id || `${group?.id || 'group'}-${name}`);
+};
+
+const demoGroupPosts = [
+  { id: 'RV-YARED1', groupId: 'group-city', user: 'Yared', selection: { eventId: 'st-george-bunna', outcome: 'home', odds: '2.10', home: 'St. George', away: 'Ethiopia Bunna' }, note: 'Strong home edge and better late-game control.', confidence: 'High confidence', reactions: 6, stake: 100, createdAt: '2026-09-27T05:10:00.000Z' },
+  { id: 'RV-AISHA1', groupId: 'group-nairobi', user: 'Aisha', selection: { eventId: 'city-arsenal', outcome: 'away', odds: '4.10', home: 'Manchester City', away: 'Arsenal' }, note: 'Form is cleaner and the midfield shape matches up well.', confidence: 'Medium confidence', reactions: 3, stake: 50, createdAt: '2026-09-27T02:40:00.000Z' },
+  { id: 'RV-MEKLIT1', groupId: 'group-bole', user: 'Meklit', selection: { eventId: 'al-ahly-esperance', outcome: 'home', odds: '1.95', home: 'Al Ahly', away: 'Esperance' }, note: 'Both teams are pressing early, backing the home side to see it out.', confidence: 'High confidence', reactions: 9, stake: 80, createdAt: '2026-09-26T21:15:00.000Z' },
+];
+const demoGroupChat = [
+  { id: 'CHAT-NAI-1', groupId: 'group-nairobi', user: 'Aisha', message: 'Arsenal’s shape has looked much better away from home. I am staying with the pick.', createdAt: '2026-09-27T05:18:00.000Z' },
+  { id: 'CHAT-NAI-2', groupId: 'group-nairobi', user: 'Kibet', message: 'I am watching the first 15 minutes before I take a side.', createdAt: '2026-09-27T05:24:00.000Z' },
+  { id: 'CHAT-NAI-3', groupId: 'group-nairobi', user: 'Wanjiru', message: 'Fair. The price is the important part here, not just the team name.', createdAt: '2026-09-27T05:31:00.000Z' },
+  { id: 'CHAT-CITY-1', groupId: 'group-city', user: 'Yared', message: 'St. George at home is still the strongest read for me today.', createdAt: '2026-09-27T05:12:00.000Z' },
+  { id: 'CHAT-CITY-2', groupId: 'group-city', user: 'Sara K', message: 'The group is leaning the same way. Let’s keep the stakes sensible.', createdAt: '2026-09-27T05:20:00.000Z' },
+  { id: 'CHAT-BOLE-1', groupId: 'group-bole', user: 'Meklit', message: 'Early pressure has been real. No reason to chase a new price though.', createdAt: '2026-09-26T21:22:00.000Z' },
+];
+const savedFollowedMembers = safeJson('rovva-followed-members', null);
+const savedGroups = safeJson('rovva-groups', null);
+const savedGroupPosts = safeJson('rovva-group-posts', null);
+const savedGroupChat = safeJson('rovva-group-chat', null);
+const savedChatReadAt = safeJson('rovva-chat-read-at', {});
+const savedGroupIds = new Set(Array.isArray(savedGroups) ? savedGroups.map((group) => group.id) : []);
+const hydratedGroups = Array.isArray(savedGroups) ? [...savedGroups, ...allDemoGroups.filter((group) => !savedGroupIds.has(group.id))] : allDemoGroups;
+
 const state = {
   locale: localStorage.getItem('rovva-locale') || 'en',
-  selected: Array.isArray(savedTicket) ? savedTicket.slice(-1) : [],
+  theme: localStorage.getItem('rovva-theme') === 'light' ? 'light' : 'dark',
+  selected: Array.isArray(savedTicket) ? savedTicket.map(normalizeSelection).slice(-1) : [],
   focusedMarket: null,
   stake: Math.max(0, Number(localStorage.getItem('rovva-stake')) || 0),
   featuredIndex: 0,
@@ -87,6 +169,21 @@ const state = {
   mobileSlipOpen: false,
   toast: '',
   online: navigator.onLine,
+  groups: hydratedGroups,
+  groupPosts: Array.isArray(savedGroupPosts) ? savedGroupPosts : demoGroupPosts,
+  groupChat: Array.isArray(savedGroupChat) ? savedGroupChat : demoGroupChat,
+  chatReadAt: savedChatReadAt && typeof savedChatReadAt === 'object' ? savedChatReadAt : {},
+  chatTypingGroupId: null,
+  liveRoomReactions: {},
+  socialTab: 'discover',
+  groupComposerOpen: false,
+  groupCodeError: '',
+  groupShareOpen: null,
+  groupPanelTab: 'members',
+  groupProfitPeriod: '24h',
+  followedMembers: Array.isArray(savedFollowedMembers) ? savedFollowedMembers : [],
+  dataStatus: 'ready',
+  dataError: '',
 };
 
 let railObserver;
@@ -120,7 +217,9 @@ const navItems = [
   ['/sports/live', 'Live'],
   ['/sports', 'Sports'],
   ['/sports/football', 'Football'],
+  ['/social', 'Social'],
 ];
+
 
 const t = (text) => translate(state.locale, text);
 const escapeHtml = (value = '') => String(value).replace(/[&<>'"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
@@ -164,6 +263,9 @@ function navigate(path, { replace = false, keepMobileSlip = false } = {}) {
   state.settingsPanel = 'main';
   state.mobileSearchOpen = false;
   state.sportsFilterPanelOpen = false;
+  state.groupComposerOpen = false;
+  state.groupShareOpen = null;
+  state.groupCodeError = '';
   if (!keepMobileSlip) state.mobileSlipOpen = false;
   window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
   syncSportsFilterFromRoute(path);
@@ -186,10 +288,93 @@ function persistSession() {
   else localStorage.removeItem('rovva-session');
 }
 
+function setTheme(theme) {
+  state.theme = theme === 'light' ? 'light' : 'dark';
+  if (state.theme === 'light') document.documentElement.dataset.theme = 'light';
+  else delete document.documentElement.dataset.theme;
+  localStorage.setItem('rovva-theme', state.theme);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', state.theme === 'light' ? '#f7f8fa' : '#0b0d12');
+  render();
+}
+
 function persistAccountActivity() {
   localStorage.setItem('rovva-bets', JSON.stringify(state.bets));
   localStorage.setItem('rovva-transactions', JSON.stringify(state.transactions));
   persistSession();
+}
+
+function persistGroups() {
+  localStorage.setItem('rovva-groups', JSON.stringify(state.groups));
+  localStorage.setItem('rovva-group-posts', JSON.stringify(state.groupPosts));
+  localStorage.setItem('rovva-group-chat', JSON.stringify(state.groupChat));
+  localStorage.setItem('rovva-chat-read-at', JSON.stringify(state.chatReadAt));
+}
+
+function persistFollowedMembers() {
+  localStorage.setItem('rovva-followed-members', JSON.stringify(state.followedMembers));
+}
+
+function dataStateTemplate() {
+  if (state.dataStatus === 'loading') return '<div class="data-state-banner loading" role="status" aria-live="polite"><span class="loading-dot"></span>Loading saved demo data…</div>';
+  if (state.dataStatus === 'error') return `<div class="data-state-banner error" role="alert"><strong>We could not load this demo view.</strong><span>${escapeHtml(state.dataError || 'The local data source returned an unexpected response.')}</span><button type="button" data-retry-data>Try again</button></div>`;
+  return '';
+}
+
+function memberKey(groupId, memberId) {
+  return `${groupId}:${memberId}`;
+}
+
+function groupById(id) {
+  return state.groups.find((group) => group.id === id);
+}
+
+function groupPostsFor(id) {
+  return state.groupPosts.filter((post) => post.groupId === id).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function groupChatFor(id) {
+  return state.groupChat.filter((message) => message.groupId === id).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+}
+
+function groupPulseFor(group) {
+  const posts = groupPostsFor(group.id);
+  const posted = { home: 0, draw: 0, away: 0 };
+  posts.forEach((post) => { if (posted[post.selection.outcome] !== undefined) posted[post.selection.outcome] += 1; });
+  const seed = String(group.id).split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
+  const total = Math.max(3, Math.min(Number(group.memberCount) || 3, 99));
+  const synthetic = { home: 1 + seed % Math.max(2, Math.floor(total * 0.45)), draw: 1 + (seed * 3) % Math.max(2, Math.floor(total * 0.28)), away: 1 + (seed * 5) % Math.max(2, Math.floor(total * 0.45)) };
+  const counts = { home: posted.home + synthetic.home, draw: posted.draw + synthetic.draw, away: posted.away + synthetic.away };
+  const eventId = posts[0]?.selection?.eventId || (group.id === 'group-city' ? 'st-george-bunna' : group.id === 'group-bole' ? 'al-ahly-esperance' : 'city-arsenal');
+  const event = eventById(eventId) || events[0];
+  const totalVotes = Object.values(counts).reduce((sum, value) => sum + value, 0);
+  return { event, counts, totalVotes, leader: Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0] };
+}
+
+function memberProfileFor(group, member) {
+  const seed = String(member.id || member.name).split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
+  const picks = groupPostsFor(group.id).filter((post) => post.user === member.name);
+  const wins = 18 + seed % 23;
+  const total = wins + 8 + seed % 15;
+  return {
+    picks,
+    total,
+    winRate: Math.round((wins / total) * 100),
+    roi: `${member.pnl >= 0 ? '+' : '−'}${Math.abs(Math.round((Number(member.pnl || 0) / Math.max(50, seed * 2.4)) * 10) / 10)}%`,
+    streak: `${2 + seed % 6}-win streak`,
+    specialty: ['Ethiopia Premier League', 'CAF Champions League', 'Premier League'][seed % 3],
+  };
+}
+
+function generateGroupCode() {
+  return `RV-${Date.now().toString(36).toUpperCase()}`;
+}
+
+function groupShareLinks(text, url) {
+  const message = `${text} ${url}`;
+  return {
+    whatsapp: `https://wa.me/?text=${encodeURIComponent(message)}`,
+    telegram: `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`,
+  };
 }
 
 function formatTimestamp(value) {
@@ -226,10 +411,13 @@ function betTimelineTemplate(bet) {
   const match = eventById(bet.eventId);
   const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
   const steps = [{ state: 'done', icon: '✓', label: 'Accepted', time: formatFullTimestamp(bet.acceptedAt) }];
+  const started = bet.status === 'live' || Boolean(bet.startedAt);
+  if (started) {
+    steps.push({ state: 'done', icon: '●', label: 'Match started', time: bet.startedAt ? formatFullTimestamp(bet.startedAt) : 'Recorded as live' });
+  }
   if (settled) {
     steps.push({ state: 'done', icon: '✓', label: `Settled — ${betStatusLabel(bet.status)}`, time: formatFullTimestamp(bet.settledAt) });
-  } else if (bet.status === 'live' || bet.startedAt) {
-    steps.push({ state: 'done', icon: '●', label: 'Match started', time: formatFullTimestamp(bet.startedAt) });
+  } else if (started) {
     steps.push({ state: 'pending', icon: '○', label: 'Settlement pending', time: null });
   } else {
     steps.push({ state: 'pending', icon: '○', label: 'Match starts', time: match?.startsAt || 'Schedule pending' });
@@ -278,7 +466,7 @@ function betTicketCardTemplate(bet) {
         <div><dt>Accepted</dt><dd>${escapeHtml(formatFullTimestamp(bet.acceptedAt))}</dd></div>
         <div><dt>Time moved live</dt><dd>${escapeHtml(formatFullTimestamp(bet.startedAt))}</dd></div>
         <div><dt>Settlement timestamp</dt><dd>${escapeHtml(formatFullTimestamp(bet.settledAt))}</dd></div>
-        <div><dt>Settlement status and reason</dt><dd>${settled ? `${escapeHtml(betStatusLabel(bet.status))} · Demo settlement` : 'Not settled yet'}</dd></div>
+        <div><dt>Settlement status and reason</dt><dd>${settled ? `${escapeHtml(betStatusLabel(bet.status))} · ${escapeHtml(bet.settlementReason || 'Demo settlement')}` : 'Not settled yet'}</dd></div>
         <div><dt>Wallet transaction IDs</dt><dd>${walletRecords.length ? walletRecords.map((record) => escapeHtml(record.id)).join(', ') : 'None recorded'}</dd></div>
       </dl>
       <p class="bet-ticket-notice">Odds were fixed when this demo bet was accepted.</p>
@@ -365,6 +553,7 @@ function signInDemo(provider, identity = '') {
     provider,
     identity,
     balance: Math.round(restoredBalance * 100) / 100,
+    avatarGradient: randomAvatarGradientClass(),
   };
   state.authModalOpen = false;
   state.authStep = 'providers';
@@ -385,7 +574,7 @@ function headerTemplate() {
        <a class="account-summary balance" href="/wallet" data-link><small>Balance</small><strong>${currency(state.user.balance)}</strong></a>
        <button class="deposit-button" type="button" data-demo-deposit>Deposit</button>
        <button class="notification-button" type="button" data-demo-notifications aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button>
-       <button class="account-button" type="button" data-account-toggle aria-expanded="${state.accountMenuOpen}" aria-label="Open account menu"><span>${escapeHtml(state.user.name.charAt(0))}</span></button>
+       <button class="account-button ${userAvatarGradientClass()}" type="button" data-account-toggle aria-expanded="${state.accountMenuOpen}" aria-label="Open account menu"><span>${escapeHtml(state.user.name.charAt(0))}</span></button>
        ${state.accountMenuOpen ? accountMenuTemplate() : ''}`
     : `<a class="login-button" href="/login" data-auth-open="login">${t('Log in')}</a>
        <a class="signup-button" href="/signup" data-auth-open="signup">${t('Sign up')}</a>`;
@@ -395,8 +584,9 @@ function headerTemplate() {
         <a class="brand" href="/" data-link aria-label="Rovva home"><span>Rovva</span></a>
         <form class="search" data-search-form role="search">
           <span aria-hidden="true">⌕</span>
-          <input name="q" aria-label="${t('Search matches, teams, leagues')}" placeholder="${t('Search matches, teams, leagues')}" autocomplete="off" />
+          <input name="q" data-search-input aria-label="${t('Search matches, teams, leagues')}" placeholder="${t('Search matches, teams, leagues')}" autocomplete="off" />
           <kbd>/</kbd>
+          <div class="search-dropdown"></div>
         </form>
         <div class="header-actions">
           <label class="language-select" aria-label="${t('Language')}">
@@ -419,6 +609,11 @@ function headerTemplate() {
     </header>`;
 }
 
+function themeOptionsTemplate() {
+  return [['dark', 'Dark', '◐', 'Classic dark sportsbook interface'], ['light', 'Light', '☀', 'Bright, high-contrast interface']]
+    .map(([value, label, icon, detail]) => `<button class="format-option ${state.theme === value ? 'selected' : ''}" type="button" data-set-theme="${value}"><span class="format-icon">${icon}</span><span><b>${t(label)}</b><small>${detail}</small></span>${state.theme === value ? '<strong>✓</strong>' : ''}</button>`).join('');
+}
+
 function accountMenuTemplate() {
   if (state.settingsPanel === 'odds') {
     return `<div class="account-menu account-odds-menu" role="dialog" aria-label="${t('Odds format')}">
@@ -427,13 +622,19 @@ function accountMenuTemplate() {
       <p>Rovva currently uses decimal prices for its fixed-odds simulation.</p>
     </div>`;
   }
+  if (state.settingsPanel === 'theme') {
+    return `<div class="account-menu account-odds-menu" role="dialog" aria-label="${t('Theme')}">
+      <div class="account-menu-head"><button type="button" data-account-menu-back aria-label="${t('Previous')}">‹</button><strong>${t('Theme')}</strong></div>
+      ${themeOptionsTemplate()}
+    </div>`;
+  }
   return `<div class="account-menu" role="menu">
-    <a class="account-menu-user" href="/profile" data-link role="menuitem"><span>${escapeHtml(state.user.name.charAt(0))}</span><div><strong>${escapeHtml(state.user.name)}</strong><small>${currency(state.user.balance)}</small></div><i>›</i></a>
+    <a class="account-menu-user" href="/profile" data-link role="menuitem"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><strong>${escapeHtml(state.user.name)}</strong><small>${currency(state.user.balance)}</small></div><i>›</i></a>
     <a href="/my-bets" data-link role="menuitem"><span>◎</span><b>My Bets</b></a>
     <a href="/wallet" data-link role="menuitem"><span>◫</span><b>Wallet</b><em>${currency(state.user.balance)}</em></a>
     <div class="settings-divider"></div>
     <button type="button" data-settings-odds role="menuitem"><span>☷</span><b>Odds format</b><em>Decimal ›</em></button>
-    <button type="button" data-demo-theme role="menuitem"><span>◐</span><b>Theme</b><em>Dark ›</em></button>
+    <button type="button" data-settings-theme role="menuitem"><span>◐</span><b>Theme</b><em>${state.theme === 'light' ? t('Light') : t('Dark')} ›</em></button>
     <div class="settings-divider"></div>
     <a class="account-menu-text" href="/help" data-link role="menuitem"><b>FAQ / Help</b></a>
     <a class="account-menu-text" href="/responsible-play" data-link role="menuitem"><b>Responsible play</b></a>
@@ -620,10 +821,16 @@ function settingsMenuTemplate() {
       <p>Rovva uses decimal prices for its fixed-odds simulation.</p>
     </div>`;
   }
+  if (state.settingsPanel === 'theme') {
+    return `<div class="settings-menu odds-menu" role="dialog" aria-label="${t('Theme')}">
+      <div class="settings-menu-head"><button type="button" data-settings-back aria-label="${t('Previous')}">‹</button><strong>${t('Theme')}</strong></div>
+      ${themeOptionsTemplate()}
+    </div>`;
+  }
 
   return `<div class="settings-menu" role="menu">
     <button class="settings-row" type="button" data-settings-odds><span>☷</span><b>${t('Odds format')}</b><em>${t('Decimal')} ›</em></button>
-    <div class="settings-row settings-static"><span>◐</span><b>${t('Theme')}</b><em>${t('Dark')}</em></div>
+    <button class="settings-row" type="button" data-settings-theme><span>◐</span><b>${t('Theme')}</b><em>${state.theme === 'light' ? t('Light') : t('Dark')} ›</em></button>
     <div class="settings-divider"></div>
     <a href="/help" data-link role="menuitem">${t('Help center')}</a>
     <a href="/responsible-play" data-link role="menuitem">${t('Responsible play')}</a>
@@ -713,7 +920,7 @@ function featuredChartTemplate(event) {
   const source = demoProbabilityHistory(event);
   const stride = Math.max(1, Math.floor(source.length / 72));
   const history = source.filter((_, index) => index % stride === 0 || index === source.length - 1);
-  const keys = [['home', '#f3bd31'], ['draw', '#8f9aad'], ['away', '#ef4765']];
+  const keys = Object.entries(outcomeColors);
   const values = history.flatMap((point) => keys.map(([key]) => Number(point[key])));
   let low = Math.max(0, Math.floor((Math.min(...values) - 4) / 5) * 5);
   let high = Math.min(100, Math.ceil((Math.max(...values) + 4) / 5) * 5);
@@ -735,7 +942,7 @@ function featuredChartTemplate(event) {
   return `<div class="featured-chart-panel" data-featured-chart data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="Synthetic probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
     <div class="featured-chart-head"><span>${t('Probability movement')}</span><small>${t('Synthetic history')}</small></div>
     <div class="featured-chart-legend">
-      ${[['home', event.home, probabilities[0], '#f3bd31'], ['draw', t('Draw'), probabilities[1], '#8f9aad'], ['away', event.away, probabilities[2], '#ef4765']].map(([key, label, value, color]) => `<span data-featured-series="${key}"><i style="--series-color:${color}"></i><b>${escapeHtml(label)}</b><strong data-featured-value>${Math.round(value)}%</strong></span>`).join('')}
+      ${[['home', event.home, probabilities[0]], ['draw', t('Draw'), probabilities[1]], ['away', event.away, probabilities[2]]].map(([key, label, value]) => `<span data-featured-series="${key}"><i style="--series-color:${outcomeColors[key]}"></i><b>${escapeHtml(label)}</b><strong data-featured-value>${Math.round(value)}%</strong></span>`).join('')}
     </div>
     <svg class="featured-chart-svg" viewBox="0 0 440 174" role="img" aria-label="Interactive probability trend lines">
       <defs><clipPath id="${clipId}"><rect data-featured-clip x="0" y="0" width="392" height="174"/></clipPath></defs>
@@ -1133,11 +1340,74 @@ function sportsTemplate() {
   </main>`;
 }
 
+function runSearch(query, { limit } = {}) {
+  const q = query.trim().toLowerCase();
+  if (!q) return { matches: [], groups: [], people: [] };
+  let matches = events.filter((event) => `${event.home} ${event.away} ${event.league} ${event.country}`.toLowerCase().includes(q));
+  let groups = state.groups.filter((group) => `${group.name} ${group.description}`.toLowerCase().includes(q));
+  const peopleByHandle = new Map();
+  state.groups.forEach((group) => {
+    (group.members || []).forEach((member) => {
+      if (!`${member.name} ${member.handle}`.toLowerCase().includes(q)) return;
+      if (!peopleByHandle.has(member.handle)) peopleByHandle.set(member.handle, { ...member, groups: [] });
+      peopleByHandle.get(member.handle).groups.push(group);
+    });
+  });
+  let people = Array.from(peopleByHandle.values());
+  if (limit) {
+    matches = matches.slice(0, limit);
+    groups = groups.slice(0, limit);
+    people = people.slice(0, limit);
+  }
+  return { matches, groups, people };
+}
+
+function searchMatchRowTemplate(event) {
+  return `<a class="search-result-row" href="/event/${escapeHtml(event.id)}" data-link>
+    <div class="group-badge">${escapeHtml(event.home.charAt(0))}</div>
+    <div><strong>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</strong><small>${escapeHtml(event.league)}</small></div>
+  </a>`;
+}
+
+function searchGroupRowTemplate(group) {
+  return `<a class="search-result-row" href="/social/group/${escapeHtml(group.id)}" data-link>
+    <div class="group-badge">${escapeHtml(group.name.charAt(0))}</div>
+    <div><strong>${escapeHtml(group.name)}</strong><small>${group.memberCount} members${group.visibility === 'private' ? ' · Private' : ''}</small></div>
+  </a>`;
+}
+
+function searchPersonRowTemplate(person) {
+  const groupNames = person.groups.map((group) => escapeHtml(group.name)).join(', ');
+  return `<a class="search-result-row" href="/social/group/${escapeHtml(person.groups[0]?.id || '')}" data-link>
+    <div class="avatar-sm ${avatarGradientClass(person.id || person.name)}">${escapeHtml(person.name.charAt(0))}</div>
+    <div><strong>${escapeHtml(person.name)}</strong><small>${escapeHtml(person.handle)} · ${groupNames}</small></div>
+  </a>`;
+}
+
+function searchDropdownTemplate(query) {
+  const trimmed = query.trim();
+  if (!trimmed) return '';
+  const { matches, groups, people } = runSearch(trimmed, { limit: 4 });
+  if (!matches.length && !groups.length && !people.length) {
+    return `<div class="search-dropdown-empty">No results for “${escapeHtml(trimmed)}”</div>`;
+  }
+  const section = (label, rows) => rows.length ? `<div class="search-dropdown-group"><span>${label}</span>${rows.join('')}</div>` : '';
+  return `${section('Matches', matches.map(searchMatchRowTemplate))}${section('Groups', groups.map(searchGroupRowTemplate))}${section('People', people.map(searchPersonRowTemplate))}<a class="search-dropdown-footer" href="/search?q=${encodeURIComponent(trimmed)}" data-link>See all results for “${escapeHtml(trimmed)}” →</a>`;
+}
+
 function searchTemplate() {
   const params = new URLSearchParams(window.location.search);
   const query = (params.get('q') || '').trim();
-  const result = events.filter((event) => `${event.home} ${event.away} ${event.league} ${event.country}`.toLowerCase().includes(query.toLowerCase()));
-  return `<main id="main-content" class="shell-width simple-page"><div class="page-title"><span>${t('Search results')}</span><h1>${query ? `“${escapeHtml(query)}”` : t('Search matches, teams, leagues')}</h1><p>${result.length} results from synthetic demo data</p></div><div class="result-grid">${result.length ? result.map(eventCardTemplate).join('') : `<div class="empty-state"><h2>${t('No matches found')}</h2><p>Try a team, league, or country name.</p><a href="/" data-link>${t('Back to home')}</a></div>`}</div></main>`;
+  const { matches, groups, people } = runSearch(query);
+  const total = matches.length + groups.length + people.length;
+  return `<main id="main-content" class="shell-width simple-page">
+    <div class="page-title"><span>${t('Search results')}</span><h1>${query ? `“${escapeHtml(query)}”` : t('Search matches, teams, leagues')}</h1><p>${total} results from synthetic demo data</p></div>
+    ${total === 0
+      ? `<div class="empty-state"><h2>${t('No matches found')}</h2><p>Try a team, league, group or person's name.</p><a href="/" data-link>${t('Back to home')}</a></div>`
+      : `${matches.length ? `<section class="search-section"><h2>Matches <span>${matches.length}</span></h2><div class="result-grid">${matches.map(eventCardTemplate).join('')}</div></section>` : ''}
+         ${groups.length ? `<section class="search-section"><h2>Groups <span>${groups.length}</span></h2><div class="search-result-list">${groups.map(searchGroupRowTemplate).join('')}</div></section>` : ''}
+         ${people.length ? `<section class="search-section"><h2>People <span>${people.length}</span></h2><div class="search-result-list">${people.map(searchPersonRowTemplate).join('')}</div></section>` : ''}`}
+  </main>`;
 }
 
 function eventSeed(id) {
@@ -1198,8 +1468,8 @@ function eventChartTemplate(event) {
   const chartDate = latestTime ? new Intl.DateTimeFormat(state.locale === 'am' ? 'am-ET' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(latestTime * 1000)) : '';
   const history = rangeSeconds && latestTime ? allHistory.filter((point) => point.time >= latestTime - rangeSeconds) : allHistory;
   const current = eventProbabilities(event);
-  const labels = [[event.home, current[0], 'home', '#f3bd31'], [t('Draw'), current[1], 'draw', '#8f9aad'], [event.away, current[2], 'away', '#ef4765']]
-    .map(([name, value, key, color]) => `<div><i style="--series:${color}"></i><span>${escapeHtml(name)}</span><strong data-chart-value="${key}">${Math.round(value)}%</strong></div>`).join('');
+  const labels = [[event.home, current[0], 'home'], [t('Draw'), current[1], 'draw'], [event.away, current[2], 'away']]
+    .map(([name, value, key]) => `<div><i style="--series:${outcomeColors[key]}"></i><span>${escapeHtml(name)}</span><strong data-chart-value="${key}">${Math.round(value)}%</strong></div>`).join('');
   return `<section class="event-chart-card ${event.status === 'live' ? 'is-live' : ''}" aria-labelledby="odds-movement-title">
     <div class="event-section-head"><div><span>${hasVerifiedHistory ? escapeHtml(event.historySource || 'Verified odds feed') : 'Demo price history'}</span><h2 id="odds-movement-title">${event.status === 'live' ? t('Live odds movement') : t('Win probability movement')}</h2></div><div class="chart-ranges" aria-label="Chart range">${['1D', '1W', '1M', 'ALL'].map((range) => `<button class="${state.chartRange === range ? 'active' : ''}" type="button" data-chart-range="${range}">${range === 'ALL' ? t('All') : range}</button>`).join('')}</div></div>
     <div class="chart-legend">${labels}</div>
@@ -1337,12 +1607,12 @@ function protectedAccountTemplate(type) {
     </main>`;
   }
   if (type === '/my-bets') {
-    const tabBets = state.bets.filter((bet) => state.betTab === 'open' ? ['pending', 'open'].includes(bet.status) : state.betTab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === state.betTab);
+    const tabBets = state.bets.filter((bet) => state.betTab === 'open' ? ['pending', 'open', 'under_review'].includes(bet.status) : state.betTab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === state.betTab);
     const historyFiltered = state.betTab === 'settled' && state.betHistoryFilter !== 'all'
       ? tabBets.filter((bet) => bet.status === state.betHistoryFilter)
       : tabBets;
     const filteredBets = sortBets(historyFiltered, state.betSort);
-    const activeBets = state.bets.filter((bet) => ['pending', 'open', 'live'].includes(bet.status));
+    const activeBets = state.bets.filter((bet) => ['pending', 'open', 'live', 'under_review'].includes(bet.status));
     const openStake = activeBets.reduce((total, bet) => total + Number(bet.stake || 0), 0);
     const potentialReturns = activeBets.reduce((total, bet) => total + Number(bet.potentialReturn || 0), 0);
     const settledReturns = state.bets.filter((bet) => ['won', 'void', 'cashed_out'].includes(bet.status)).reduce((total, bet) => total + betReturnedAmount(bet), 0);
@@ -1372,7 +1642,7 @@ function protectedAccountTemplate(type) {
     const sortOptions = [['newest', 'Newest'], ['oldest', 'Oldest'], ['stake', 'Highest stake'], ['return', 'Highest return']];
     return `<main id="main-content" class="shell-width simple-page my-bets-page">
       <aside class="bets-account-sidebar">
-        <section class="bets-profile-card"><div class="bets-profile-head"><span>${escapeHtml(state.user.name.charAt(0))}</span><div><h2>${escapeHtml(state.user.name)}</h2><p>Demo member</p></div></div><dl><div><dt>Available balance</dt><dd>${currency(state.user.balance)}</dd></div><div><dt>Total demo bets</dt><dd>${state.bets.length}</dd></div></dl><button type="button" data-demo-deposit>Deposit</button><button type="button" data-demo-withdraw>Withdraw</button></section>
+        <section class="bets-profile-card"><div class="bets-profile-head"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><h2>${escapeHtml(state.user.name)}</h2><p>Demo member</p></div></div><dl><div><dt>Available balance</dt><dd>${currency(state.user.balance)}</dd></div><div><dt>Total demo bets</dt><dd>${state.bets.length}</dd></div></dl><button type="button" data-demo-deposit>Deposit</button><button type="button" data-demo-withdraw>Withdraw</button></section>
         <section class="bets-safety-card"><span>DEMO ACCOUNT</span><h3>Play with clarity.</h3><p>No real money moves here. Every bet, settlement and wallet entry uses synthetic ETB.</p><a href="/responsible-play" data-link>Responsible play →</a></section>
       </aside>
       <section class="bets-portfolio-main">
@@ -1391,13 +1661,275 @@ function protectedAccountTemplate(type) {
           <div class="bets-mobile-summary-stats"><div><small>Available balance</small><strong>${currency(state.user.balance)}</strong></div><div><small>Open stake</small><strong>${currency(openStake)}</strong></div></div>
         </header>
         <section class="bets-summary" aria-label="Betting summary"><article><small>Open stake</small><strong>${currency(openStake)}</strong></article><article><small>Potential return</small><strong>${currency(potentialReturns)}</strong></article><article><small>Available balance</small><strong>${currency(state.user.balance)}</strong></article><article><small>Returned</small><strong>${currency(settledReturns)}</strong></article></section>
-        <nav class="bets-tabs" aria-label="Bet status">${[['open', 'Open bets'], ['live', 'Live'], ['settled', 'History']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}<span>${state.bets.filter((bet) => tab === 'open' ? ['pending', 'open'].includes(bet.status) : tab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === tab).length}</span></button>`).join('')}</nav>
+        <nav class="bets-tabs" aria-label="Bet status">${[['open', 'Open bets'], ['live', 'Live'], ['settled', 'History']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}<span>${state.bets.filter((bet) => tab === 'open' ? ['pending', 'open', 'under_review'].includes(bet.status) : tab === 'settled' ? ['won', 'lost', 'void', 'cashed_out'].includes(bet.status) : bet.status === tab).length}</span></button>`).join('')}</nav>
         <div class="bets-desktop-view">${desktopTable}</div>
         <div class="bets-mobile-view">${mobileCards}</div>
       </section>
     </main>`;
   }
-  return `<main id="main-content" class="shell-width simple-page account-page"><section class="account-page-head"><span>Demo account</span><h1>Profile</h1><p>Your local simulation identity and sign-in method.</p></section><section class="profile-card"><span>${escapeHtml(state.user.name.charAt(0))}</span><div><h2>${escapeHtml(state.user.name)}</h2><p>Signed in with ${escapeHtml(state.user.provider)}${state.user.identity ? ` · ${escapeHtml(state.user.identity)}` : ''}</p><small>Fake-money account · No KYC connected</small></div></section></main>`;
+  return `<main id="main-content" class="shell-width simple-page account-page"><section class="account-page-head"><span>Demo account</span><h1>Profile</h1><p>Your local simulation identity and sign-in method.</p></section><section class="profile-card"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><h2>${escapeHtml(state.user.name)}</h2><p>Signed in with ${escapeHtml(state.user.provider)}${state.user.identity ? ` · ${escapeHtml(state.user.identity)}` : ''}</p><small>Fake-money account · No KYC connected</small></div></section></main>`;
+}
+
+function selectionLabelFor(selection) {
+  return selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : 'Draw';
+}
+
+function groupLeaderboardRowTemplate(group, rank) {
+  const period = state.groupProfitPeriod;
+  const profit = Number(group.profit?.[period] ?? 0);
+  const members = group.members || [];
+  const medal = { 1: '🥇', 2: '🥈', 3: '🥉' }[rank];
+  return `<article class="group-leaderboard-row ${escapeHtml(group.tone)}">
+    <a class="card-hit-area" href="/social/group/${escapeHtml(group.id)}" data-link aria-label="${escapeHtml(group.name)}"></a>
+    <span class="group-rank ${medal ? 'medal' : ''}">${medal || `${String(rank).padStart(2, '0')}.`}</span>
+    <div class="group-badge">${escapeHtml(group.name.charAt(0))}</div>
+    <div class="group-row-info">
+      <strong>${escapeHtml(group.name)}</strong>
+      <small>${group.memberCount} members${group.visibility === 'private' ? ' · Private' : ''}</small>
+    </div>
+    <strong class="group-row-profit ${profit >= 0 ? 'positive' : 'negative'}"><i>${profit >= 0 ? '+' : '−'}</i>${currency(Math.abs(profit))}</strong>
+    <div class="group-row-avatars">${members.slice(0, 3).map((member) => `<span class="avatar-sm ${avatarGradientClass(member.id || member.name)}">${escapeHtml(member.name.charAt(0))}</span>`).join('')}</div>
+    ${group.joined ? '<span class="group-joined-tag">✓ Joined</span>' : group.visibility === 'public' ? `<button type="button" class="group-join-button" data-join-group="${escapeHtml(group.id)}">Join</button>` : '<span class="group-joined-tag">Private</span>'}
+  </article>`;
+}
+
+function groupComposerTemplate() {
+  return `<form class="group-composer" data-create-group-form>
+    <div class="section-head compact"><div><span>New group</span><h2>Start a group</h2></div><button type="button" data-toggle-group-composer aria-label="Close">×</button></div>
+    <label>Group name<input type="text" name="name" maxlength="30" placeholder="e.g. Merkato Sharpies" required /></label>
+    <label>Description<input type="text" name="description" maxlength="90" placeholder="What is this group about?" /></label>
+    <fieldset class="group-visibility-choice">
+      <label><input type="radio" name="visibility" value="public" checked /><span><b>Public</b><small>Anyone can find and join it</small></span></label>
+      <label><input type="radio" name="visibility" value="private" /><span><b>Private</b><small>Invite link or code only</small></span></label>
+    </fieldset>
+    <button type="submit" class="social-primary-button">Create group</button>
+  </form>`;
+}
+
+function groupShareTemplate(group) {
+  const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+  const links = groupShareLinks(`Join my group "${group.name}" on Rovva`, url);
+  return `<div class="group-share-panel">
+    <div class="group-share-row"><span>Invite code</span><strong>${escapeHtml(group.code)}</strong><button type="button" data-copy-text="${escapeHtml(group.code)}" data-copy-message="Invite code copied.">Copy</button></div>
+    <div class="group-share-row"><span>Invite link</span><button type="button" data-copy-text="${escapeHtml(url)}" data-copy-message="Invite link copied.">Copy link</button></div>
+    <div class="group-share-links">
+      <a href="${escapeHtml(links.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>
+      <a href="${escapeHtml(links.telegram)}" target="_blank" rel="noopener">Telegram</a>
+      <span>Instagram: paste the copied link into your bio or story.</span>
+    </div>
+  </div>`;
+}
+
+function groupPostTemplate(post) {
+  const label = selectionLabelFor(post.selection);
+  return `<article class="group-post-card">
+    <div class="post-head">
+      <div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(post.groupId), post.user)}">${escapeHtml(post.user.charAt(0))}</div>
+      <div><strong>${escapeHtml(post.user)}</strong><small>${escapeHtml(formatTimestamp(post.createdAt))}</small></div>
+    </div>
+    <div class="group-post-pick">
+      <div><small>${escapeHtml(post.selection.home)} vs ${escapeHtml(post.selection.away)}</small><strong>${escapeHtml(label)}</strong></div>
+      <strong class="group-post-odds">${Number(post.selection.odds).toFixed(2)}x</strong>
+    </div>
+    <p>${escapeHtml(post.note)}</p>
+    <div class="post-meta">
+      <span class="post-confidence">${escapeHtml(post.confidence)}</span>
+      <button type="button" data-load-group-code="${escapeHtml(post.id)}" title="Review and load this exact slip">Load code · ${escapeHtml(post.id)}</button>
+      <button type="button" data-react-post="${escapeHtml(post.id)}">👍 ${post.reactions}</button>
+    </div>
+  </article>`;
+}
+
+function groupChatTemplate(group, messages) {
+  const canChat = group.joined;
+  const latest = messages.at(-1);
+  const readAt = state.chatReadAt[group.id];
+  const unread = messages.filter((message) => message.user !== (state.user?.name || 'You') && (!readAt || new Date(message.createdAt) > new Date(readAt))).length;
+  return `<section class="group-chat" aria-labelledby="group-chat-title">
+    <header class="section-head compact group-chat-head"><div><span>Group conversation</span><h2 id="group-chat-title">Chat ${unread ? `<b class="chat-unread-badge">${unread} new</b>` : ''}</h2></div><div class="group-chat-head-actions"><small><i></i>${group.memberCount} members</small>${unread ? `<button type="button" data-mark-chat-read="${escapeHtml(group.id)}">Mark read</button>` : ''}${latest ? `<button type="button" data-chat-latest="${escapeHtml(group.id)}">Latest ↓</button>` : ''}</div></header>
+    <div class="group-chat-messages" aria-live="polite">
+      ${messages.length ? messages.map((message) => {
+        const reactions = message.reactions || { fire: 0, agree: 0 };
+        const author = `<a class="chat-author" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(message.user)}" data-link>${escapeHtml(message.user)}</a>`;
+        const content = message.kind === 'pick'
+          ? `<div class="group-chat-pick-card"><small>Shared pick · ${escapeHtml(message.confidence || 'Medium confidence')}</small><strong>${escapeHtml(message.pick?.selection ? selectionLabelFor(message.pick.selection) : message.message)}</strong><span>${escapeHtml(message.pick?.selection?.home || '')} vs ${escapeHtml(message.pick?.selection?.away || '')} · ${Number(message.pick?.selection?.odds || 0).toFixed(2)}x</span>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">Review pick</button></div>`
+          : `<p>${escapeHtml(message.message)}</p>`;
+        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
+      }).join('') : '<p class="group-chat-empty">No messages yet. Start the conversation around the next match.</p>'}
+    </div>
+    <div class="group-chat-typing ${state.chatTypingGroupId === group.id ? 'visible' : ''}" data-chat-typing>Someone is typing…</div>
+    ${canChat
+      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="Write a message to the group" aria-label="Write a message to the group" required /><select name="confidence" aria-label="Pick confidence"><option>Medium confidence</option><option>High confidence</option><option>Low confidence</option></select><button type="button" class="chat-share-pick" data-share-pick-chat="${escapeHtml(group.id)}" ${state.selected.length ? '' : 'disabled'}>Share pick</button><button type="submit">Send</button></form>`
+      : '<p class="group-chat-locked">Join this group to join the conversation.</p>'}
+  </section>`;
+}
+
+function memberRowTemplate(group, member) {
+  const key = memberKey(group.id, member.id);
+  const followed = state.followedMembers.includes(key);
+  const pnlClass = member.pnl > 0 ? 'positive' : member.pnl < 0 ? 'negative' : '';
+  const pnlLabel = member.pnl === 0 ? '—' : `${member.pnl > 0 ? '+' : '−'}${currency(Math.abs(member.pnl))}`;
+  return `<li class="group-member-row">
+    <a class="avatar-sm ${avatarGradientClass(member.id || member.name)}" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(member.id)}" data-link>${escapeHtml(member.name.charAt(0))}</a>
+    <div><a class="member-profile-link" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(member.id)}" data-link><strong>${escapeHtml(member.name)}</strong></a><small>${escapeHtml(member.handle)}</small></div>
+    <span class="${pnlClass}">${pnlLabel}</span>
+    <button type="button" class="member-follow-button ${followed ? 'following' : ''}" data-follow-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}" aria-label="${followed ? 'Unfollow' : 'Follow'} ${escapeHtml(member.name)}">${followed ? '✓' : '+'}</button>
+  </li>`;
+}
+
+function topMembersTemplate(group) {
+  const top = [...(group.members || [])].sort((a, b) => b.pnl - a.pnl).slice(0, 3);
+  if (!top.length) return '';
+  return `<div class="group-top-members">${top.map((member) => `<div class="group-top-member">
+    <a class="avatar-sm ${avatarGradientClass(member.id || member.name)}" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(member.id)}" data-link>${escapeHtml(member.name.charAt(0))}</a>
+    <div><a class="member-profile-link" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(member.id)}" data-link><strong>${escapeHtml(member.name)}</strong></a><span class="${member.pnl >= 0 ? 'positive' : 'negative'}">${member.pnl >= 0 ? '+' : '−'}${currency(Math.abs(member.pnl))}</span></div>
+  </div>`).join('')}</div>`;
+}
+
+function recentBetsTemplate(posts) {
+  if (!posts.length) return '<p class="social-empty">No bets posted in this group yet.</p>';
+  return `<div class="group-bets-table" role="table">
+    <div class="group-bets-head" role="row"><span>Pick</span><span>By</span><span>Stake</span><span>Potential return</span></div>
+    ${posts.map((post) => {
+      const label = selectionLabelFor(post.selection);
+      const stake = Number(post.stake || 0);
+      const returnValue = stake * Number(post.selection.odds);
+      return `<div class="group-bets-row" role="row">
+        <div class="group-bets-pick"><span class="avatar-sm">${escapeHtml(post.selection.home.charAt(0))}</span><div><strong>${escapeHtml(label)}</strong><small>${escapeHtml(post.selection.home)} vs ${escapeHtml(post.selection.away)}</small></div></div>
+        <div class="group-bets-by"><span class="avatar-sm ${groupPersonAvatarGradientClass(groupById(post.groupId), post.user)}">${escapeHtml(post.user.charAt(0))}</span>${escapeHtml(post.user)}</div>
+        <strong>${currency(stake)}</strong>
+        <strong class="positive">${currency(returnValue)}</strong>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+function groupPulseTemplate(group) {
+  const pulse = groupPulseFor(group);
+  const labels = { home: pulse.event.home, draw: 'Draw', away: pulse.event.away };
+  return `<section class="group-pulse panel-inset"><header class="section-head compact"><div><span>Group pulse</span><h2>${escapeHtml(pulse.event.home)} vs ${escapeHtml(pulse.event.away)}</h2><small>${escapeHtml(pulse.event.league)} · ${escapeHtml(pulse.event.startsAt)}</small></div><button type="button" class="social-secondary-button" data-open-live-room="${escapeHtml(group.id)}">Open live room</button></header><div class="group-pulse-bars">${Object.entries(pulse.counts).map(([outcome, count]) => { const percent = Math.round((count / pulse.totalVotes) * 100); return `<div class="group-pulse-row"><div><strong>${escapeHtml(labels[outcome])}</strong><span>${count} members · ${percent}%</span></div><div class="group-pulse-track"><i style="width:${percent}%"></i></div></div>`; }).join('')}</div><p class="group-pulse-note">Most members currently lean toward <strong>${escapeHtml(labels[pulse.leader])}</strong>. Pulse is synthetic demo data and updates as picks are shared.</p></section>`;
+}
+
+function memberProfileTemplate(groupId, memberId) {
+  const group = groupById(groupId);
+  const member = group?.members?.find((item) => item.id === memberId || item.name === memberId);
+  if (!group || !member) return notFoundTemplate();
+  const profile = memberProfileFor(group, member);
+  const picks = profile.picks.length ? profile.picks : [{ id: 'synthetic-1', selection: { home: 'Manchester City', away: 'Arsenal', outcome: 'away', odds: '4.10' }, note: 'Form and matchup edge.', createdAt: '2026-09-26T18:00:00.000Z' }, { id: 'synthetic-2', selection: { home: 'St. George', away: 'Ethiopia Bunna', outcome: 'home', odds: '2.10' }, note: 'Home control and better recent form.', createdAt: '2026-09-24T16:30:00.000Z' }];
+  return `<main id="main-content" class="shell-width simple-page member-profile-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="member-profile-hero"><div class="avatar-xl ${avatarGradientClass(member.id || member.name)}">${escapeHtml(member.name.charAt(0))}</div><div><span>GROUP MEMBER · VERIFIED DEMO RECORD</span><h1>${escapeHtml(member.name)}</h1><p>${escapeHtml(member.handle)} · ${escapeHtml(profile.specialty)}</p></div><button type="button" class="member-follow-button ${state.followedMembers.includes(memberKey(group.id, member.id)) ? 'following' : ''}" data-follow-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">${state.followedMembers.includes(memberKey(group.id, member.id)) ? '✓ Following' : '+ Follow'}</button></section><section class="member-profile-stats"><div><strong>${profile.winRate}%</strong><span>Win rate</span></div><div><strong>${profile.roi}</strong><span>Demo ROI</span></div><div><strong>${escapeHtml(profile.streak)}</strong><span>Current streak</span></div><div><strong>${profile.total}</strong><span>Recorded picks</span></div></section><section class="member-profile-grid"><div class="panel-card"><div class="section-head compact"><div><span>Recent record</span><h2>Past picks</h2></div></div><div class="member-pick-list">${picks.slice(0, 6).map((pick) => `<article><span class="avatar-sm ${avatarGradientClass(pick.id)}">${escapeHtml((pick.selection?.outcome || 'p').charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(selectionLabelFor(pick.selection))}</strong><small>${escapeHtml(pick.selection.home)} vs ${escapeHtml(pick.selection.away)} · ${escapeHtml(formatTimestamp(pick.createdAt))}</small></div><b>${Number(pick.selection.odds).toFixed(2)}x</b></article>`).join('')}</div></div><aside class="panel-card member-profile-note"><span>About this record</span><h2>Transparent by design.</h2><p>Every result shown here is synthetic demo data. Picks, timing, odds and group context stay attached so members can evaluate a track record instead of a headline.</p></aside></section></main>`;
+}
+
+function liveRoomTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  const pulse = groupPulseFor(group);
+  const event = pulse.event.status === 'live' ? pulse.event : eventById('al-ahly-esperance');
+  return `<main id="main-content" class="shell-width simple-page live-room-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="live-room-hero"><div><span>LIVE ROOM · SYNTHETIC MATCH DATA</span><h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1><p><i></i>${escapeHtml(event.startsAt)} · ${escapeHtml(event.league)}</p></div><strong class="live-room-score">${escapeHtml(event.score || '0–0')}</strong></section><section class="live-room-grid"><div class="panel-card"><div class="section-head compact"><div><span>Group sentiment</span><h2>How ${escapeHtml(group.name)} is leaning</h2></div><small>${pulse.totalVotes} signals</small></div>${groupPulseTemplate(group)}<div class="live-reactions"><span>React to the room</span><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">🔥 ${state.liveRoomReactions?.[group.id] || 0}</button><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">👏</button><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">⚡</button></div></div><div class="panel-card live-room-chat-panel">${groupChatTemplate(group, groupChatFor(group.id))}</div></section></main>`;
+}
+
+function socialTemplate() {
+  const mine = state.groups.filter((group) => group.joined);
+  const discover = state.groups.filter((group) => !group.joined && group.visibility === 'public');
+  const list = state.socialTab === 'discover' ? discover : mine;
+  const period = state.groupProfitPeriod;
+  const ranked = [...list].sort((a, b) => Number(b.profit?.[period] ?? 0) - Number(a.profit?.[period] ?? 0));
+  const totalPicks = state.groupPosts.length;
+  const strongestGroup = [...state.groups].sort((a, b) => Number(b.winRate || 0) - Number(a.winRate || 0))[0];
+  const emptyState = state.socialTab === 'discover'
+    ? '<p class="social-empty">No more public groups to discover right now.</p>'
+    : '<p class="social-empty">You have not joined a group yet. Create one, or discover a public group to join.</p>';
+  return `<main id="main-content" class="shell-width simple-page social-page">
+    <section class="social-hero social-hero-card">
+      <div class="social-hero-copy">
+        <span>Rovva community</span>
+        <h1>Follow the people behind the picks.</h1>
+        <p>Build a trusted football group, share a pick with a code, and keep a transparent record of every demo call.</p>
+      </div>
+      <div class="social-hero-actions">
+        <button type="button" class="social-primary-button" data-toggle-group-composer>Create a group</button>
+        <form class="group-code-form" data-group-code-form>
+          <input type="text" name="code" placeholder="Enter group or pick code" maxlength="20" />
+          <button type="submit">Open</button>
+        </form>
+      </div>
+      <div class="social-hero-metrics" aria-label="Community overview">
+        <div><strong>${mine.length}</strong><span>Your groups</span></div>
+        <div><strong>${totalPicks}</strong><span>Shared picks</span></div>
+        <div><strong>${strongestGroup ? `${strongestGroup.winRate}%` : '—'}</strong><span>Top win rate</span></div>
+      </div>
+    </section>
+    ${state.groupCodeError ? `<p class="group-code-error">${escapeHtml(state.groupCodeError)}</p>` : ''}
+    ${state.groupComposerOpen ? groupComposerTemplate() : ''}
+
+    <nav class="social-tabs" aria-label="Social tabs">
+      <button type="button" class="${state.socialTab === 'mine' ? 'active' : ''}" data-social-tab="mine">My groups<span>${mine.length}</span></button>
+      <button type="button" class="${state.socialTab === 'discover' ? 'active' : ''}" data-social-tab="discover">Discover<span>${discover.length}</span></button>
+    </nav>
+
+    <section class="social-section social-directory">
+      <div class="section-head compact">
+        <div><span>Ranked by demo profit</span><h2>${state.socialTab === 'discover' ? 'Find a group to follow' : 'Your group standings'}</h2></div>
+        <nav class="period-toggle">${['24h', '7d', '30d', 'all'].map((p) => `<button type="button" class="${period === p ? 'active' : ''}" data-group-period="${p}">${p.toUpperCase()}</button>`).join('')}</nav>
+      </div>
+      <div class="group-leaderboard-list">
+        ${ranked.length ? ranked.map((group, index) => groupLeaderboardRowTemplate(group, index + 1)).join('') : emptyState}
+      </div>
+    </section>
+  </main>`;
+}
+
+function groupDetailTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  const posts = groupPostsFor(group.id);
+  const messages = groupChatFor(group.id);
+  const members = group.members || [];
+  const period = state.groupProfitPeriod;
+  const profit = Number(group.profit?.[period] ?? 0);
+  const periodLabel = { '24h': 'past 24h', '7d': 'past 7 days', '30d': 'past 30 days' }[period];
+  return `<main id="main-content" class="shell-width simple-page social-page group-detail-page">
+    <a class="demo-back-link" href="/social" data-link>← Back to Social</a>
+    <section class="group-detail-hero ${escapeHtml(group.tone)}">
+      <div class="group-badge large">${escapeHtml(group.name.charAt(0))}</div>
+      <div class="group-detail-head">
+        <div class="group-detail-title"><h1>${escapeHtml(group.name)}</h1><span class="group-visibility-badge ${group.visibility}">${group.visibility === 'public' ? 'Public' : 'Private'}</span></div>
+        <p>${escapeHtml(group.description)}</p>
+        <small>${group.memberCount} members</small>
+      </div>
+      <div class="group-detail-actions">
+        ${group.joined
+          ? `<button type="button" data-toggle-group-share="${escapeHtml(group.id)}">Share group</button>${group.owner ? `<button type="button" data-toggle-group-visibility="${escapeHtml(group.id)}">${group.visibility === 'public' ? 'Make private' : 'Make public'}</button>` : `<button type="button" data-leave-group="${escapeHtml(group.id)}">Leave group</button>`}`
+          : group.visibility === 'public'
+            ? `<button type="button" data-join-group="${escapeHtml(group.id)}">Join group</button>`
+            : '<span class="group-private-note">Private group — ask a member for the invite code.</span>'}
+      </div>
+    </section>
+    ${state.groupShareOpen === group.id ? groupShareTemplate(group) : ''}
+    <section class="group-detail-stats">
+      <div><strong>${group.winRate}%</strong><span>Win rate</span></div>
+      <div><strong>${escapeHtml(group.streak)}</strong><span>Streak</span></div>
+      <div><strong>${posts.length}</strong><span>Active picks</span></div>
+      <div><strong>${escapeHtml(group.code)}</strong><span>Invite code</span></div>
+    </section>
+    <section class="social-section two-column group-detail-layout">
+      <div class="panel-card">
+        <div class="section-head compact">
+          <div><span>Group profit</span><h2 class="group-profit-value ${profit >= 0 ? 'positive' : 'negative'}">${profit >= 0 ? '+' : '−'}${currency(Math.abs(profit))}</h2><p class="group-profit-caption">${periodLabel}</p></div>
+          <nav class="period-toggle">${['24h', '7d', '30d'].map((p) => `<button type="button" class="${period === p ? 'active' : ''}" data-group-period="${p}">${p.toUpperCase()}</button>`).join('')}</nav>
+        </div>
+        ${topMembersTemplate(group)}
+        ${groupPulseTemplate(group)}
+        ${groupChatTemplate(group, messages)}
+      </div>
+      <aside class="panel-card side-panel">
+        <nav class="group-panel-tabs">
+          <button type="button" class="active">Members</button>
+          ${members.length > 1 ? `<button type="button" class="follow-all-link" data-follow-all-members="${escapeHtml(group.id)}">Follow all</button>` : ''}
+        </nav>
+        <p class="group-member-count">${members.length} members</p><ul class="group-member-list">${members.map((member) => memberRowTemplate(group, member)).join('')}</ul>
+      </aside>
+    </section>
+  </main>`;
 }
 
 function infoTemplate(type) {
@@ -1413,6 +1945,10 @@ function infoTemplate(type) {
 
 function notFoundTemplate() {
   return `<main id="main-content" class="shell-width simple-page"><div class="empty-state"><h1>${t('Page not found')}</h1><a href="/" data-link>${t('Back to home')}</a></div></main>`;
+}
+
+function errorStateTemplate(title, detail) {
+  return `<main id="main-content" class="shell-width simple-page"><section class="error-state" role="alert"><span>Rovva demo</span><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p><button type="button" data-retry-data>Retry</button><a href="/" data-link>Back to home</a></section></main>`;
 }
 
 function bettingStateLabTemplate() {
@@ -1437,6 +1973,17 @@ function routeTemplate() {
   if (path.startsWith('/event/')) return eventTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/login' || path === '/signup') return authTemplate(path.slice(1));
   if (['/wallet', '/my-bets', '/profile'].includes(path)) return protectedAccountTemplate(path);
+  if (path.startsWith('/social/group/')) {
+    const parts = path.split('/').filter(Boolean);
+    if (parts[2] === 'live') return liveRoomTemplate(decodeURIComponent(parts[1]));
+    if (parts[3] === 'live') return liveRoomTemplate(decodeURIComponent(parts[2]));
+    return groupDetailTemplate(decodeURIComponent(parts[2]));
+  }
+  if (path.startsWith('/social/member/')) {
+    const parts = path.split('/').filter(Boolean);
+    return memberProfileTemplate(decodeURIComponent(parts[2]), decodeURIComponent(parts[3] || ''));
+  }
+  if (path === '/social') return socialTemplate();
   if (['/how-it-works', '/responsible-play', '/help', '/terms', '/privacy'].includes(path)) return infoTemplate(path);
   if (['/sports', '/sports/live', '/sports/football', '/football', '/live'].includes(path)) return sportsTemplate();
   if (['/', '/ethiopia', '/popular'].includes(path)) return homeTemplate();
@@ -1449,7 +1996,7 @@ function footerTemplate() {
       <div><h2>${t('Markets')}</h2><a href="/football" data-link>${t('Football')}</a><a href="/live" data-link>${t('Live')}</a><a href="/ethiopia" data-link>${t('Ethiopia')}</a><a href="/popular" data-link>${t('Popular')}</a></div>
       <div><h2>${t('Support')}</h2><a href="/help" data-link>${t('Help center')}</a><a href="/responsible-play" data-link>${t('Responsible play')}</a><a href="/how-it-works" data-link>${t('How it works')}</a></div>
       <div><h2>${t('Company')}</h2><a href="/terms" data-link>${t('Terms')}</a><a href="/privacy" data-link>${t('Privacy')}</a><span>Roadmap</span></div></div>
-    <div class="footer-legal"><span>Rovva © 2026</span><p>${t('Simulation only. No real-money wagering is available.')} Prices, scores and markets shown here are synthetic product-testing data.</p></div>
+    <div class="footer-legal"><span>Rovva © 2026</span><p>${t('Simulation only. No real-money wagering is available.')} Prices, scores and markets shown here are synthetic product-testing data.</p><details class="legal-disclosure"><summary>Simulation disclosure</summary><span>Demo balances, odds, results, group records and identity data are stored locally in this browser. No deposits, withdrawals, KYC, settlement or real-money wagering are connected.</span></details></div>
   </div></footer>`;
 }
 
@@ -1457,7 +2004,7 @@ function mobileNavTemplate() {
   const portfolioPath = state.user ? '/my-bets' : '/login';
   const portfolioAttrs = state.user ? 'data-link' : 'data-auth-open="login"';
   const portfolioValue = state.user ? `ETB ${Math.round(state.user.balance).toLocaleString('en-US')}` : 'ETB 0';
-  return `${state.mobileSearchOpen ? `<div class="mobile-search-panel"><form class="mobile-search-form" data-search-form role="search"><span aria-hidden="true">⌕</span><input name="q" aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus><button type="button" data-mobile-search-close aria-label="Close search">×</button></form></div>` : ''}<nav class="mobile-nav" aria-label="Mobile navigation">
+  return `${state.mobileSearchOpen ? `<div class="mobile-search-panel"><form class="mobile-search-form" data-search-form role="search"><span aria-hidden="true">⌕</span><input name="q" data-search-input aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus><button type="button" data-mobile-search-close aria-label="Close search">×</button><div class="search-dropdown"></div></form></div>` : ''}<nav class="mobile-nav" aria-label="Mobile navigation">
     <a href="/" ${activePath('/') ? 'class="active"' : ''} data-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-7Z"/><path d="M9 20v-5h6v5"/></svg><span>Home</span></a>
     <button type="button" class="${state.mobileSearchOpen || currentPath() === '/search' ? 'active' : ''}" data-mobile-search aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.7"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
     <a href="${portfolioPath}" ${portfolioAttrs} class="portfolio ${['/my-bets', '/wallet', '/profile'].some((path) => currentPath().startsWith(path)) ? 'active' : ''}"><em>${portfolioValue}</em><span>Portfolio</span></a>
@@ -1516,7 +2063,7 @@ function setupFeaturedChart() {
   try { history = JSON.parse(panel.dataset.history || '[]'); } catch { return; }
   if (!history.length) return;
   const keys = ['home', 'draw', 'away'];
-  const colors = { home: '#f3bd31', draw: '#8f9aad', away: '#ef4765' };
+  const colors = outcomeColors;
   const low = Number(panel.dataset.low);
   const high = Number(panel.dataset.high);
   const clip = panel.querySelector('[data-featured-clip]');
@@ -1623,7 +2170,17 @@ function render(preserveScroll = true) {
   destroyEventChart = () => {};
   document.documentElement.lang = state.locale === 'am' ? 'am' : 'en';
   document.title = `Rovva — ${currentPath() === '/' ? 'Football, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
-  app.innerHTML = `${!state.online ? '<div class="offline-banner">Offline · showing saved synthetic data</div>' : ''}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${routeTemplate()}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
+  let page = '';
+  try {
+    page = routeTemplate();
+  } catch (error) {
+    console.error('Rovva render error', error);
+    state.dataStatus = 'error';
+    state.dataError = 'Refresh the demo data and try again.';
+    page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
+  }
+  app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
+  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · showing saved synthetic data</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
   document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException));
   setupRail();
@@ -1646,6 +2203,20 @@ function render(preserveScroll = true) {
 }
 
 app.addEventListener('click', (event) => {
+  if (event.target.closest('[data-retry-data]')) {
+    state.dataStatus = 'loading';
+    state.dataError = '';
+    render();
+    Promise.resolve().then(() => rovvaDataProvider.getEvents()).then(() => {
+      state.dataStatus = 'ready';
+      render();
+    }).catch(() => {
+      state.dataStatus = 'error';
+      state.dataError = 'The configured demo provider is unavailable.';
+      render();
+    });
+    return;
+  }
   if (event.target.closest('[data-mobile-search]')) {
     state.mobileSearchOpen = true;
     render();
@@ -1693,7 +2264,7 @@ app.addEventListener('click', (event) => {
         state.stake = Math.min(500, Number(state.user?.balance || 500));
         persistTicket();
       } else if (exceptionId === 'duplicate-submission' || exceptionId === 'event-abandoned' || exceptionId === 'result-under-review') {
-        state.betTab = exceptionId === 'result-under-review' ? 'live' : 'open';
+        state.betTab = 'open';
         navigate('/my-bets');
         return;
       } else if (exceptionId === 'event-cancelled' || exceptionId === 'settlement-corrected') {
@@ -1766,8 +2337,9 @@ app.addEventListener('click', (event) => {
     render();
     return;
   }
-  if (event.target.closest('[data-demo-theme]')) {
-    showToast('Dark theme is currently selected.');
+  const setThemeButton = event.target.closest('[data-set-theme]');
+  if (setThemeButton) {
+    setTheme(setThemeButton.dataset.setTheme);
     return;
   }
   if (event.target.closest('[data-demo-deposit]')) {
@@ -1942,6 +2514,7 @@ app.addEventListener('click', (event) => {
     if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
     bet.status = result;
     bet.settledAt = new Date().toISOString();
+    bet.settlementReason = result === 'won' ? 'Official demo result recorded' : result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : 'Cash-out accepted in demo controls';
     const credit = result === 'won' ? bet.potentialReturn : result === 'void' ? bet.stake : result === 'cashed_out' ? Math.round(bet.stake * .9 * 100) / 100 : 0;
     if (result === 'cashed_out') bet.returnedAmount = credit;
     if (credit > 0) {
@@ -2032,6 +2605,7 @@ app.addEventListener('click', (event) => {
   const menu = event.target.closest('[data-menu-toggle]');
   if (menu) { state.menuOpen = !state.menuOpen; state.accountMenuOpen = false; state.settingsPanel = 'main'; render(); return; }
   if (event.target.closest('[data-settings-odds]')) { state.settingsPanel = 'odds'; render(); return; }
+  if (event.target.closest('[data-settings-theme]')) { state.settingsPanel = 'theme'; render(); return; }
   if (event.target.closest('[data-settings-back], [data-decimal-format]')) { state.settingsPanel = 'main'; render(); return; }
 
   const chartRange = event.target.closest('[data-chart-range]');
@@ -2064,11 +2638,25 @@ app.addEventListener('click', (event) => {
     if (!match) return;
     const outcome = select.dataset.outcome;
     const isMobile = window.matchMedia('(max-width: 700px)').matches;
+    const isMobileSlipOutcome = Boolean(select.closest('.mobile-slip-sheet'));
     const usesStackedBetSlip = window.matchMedia('(max-width: 1151px)').matches;
     const compactMarketNavigation = usesStackedBetSlip && !currentPath().startsWith('/event/');
+    // In the open mobile slip, selecting the active outcome must not remove the
+    // ticket. The generic market-card behavior toggles an active selection off,
+    // which made the sheet disappear and immediately return as the compact bar.
+    if (isMobileSlipOutcome) {
+      const current = state.selected.at(-1);
+      if (current?.eventId === match.id && current.outcome === outcome) return;
+      state.selected = [createSelection(match.id, outcome)];
+      state.focusedMarket = { eventId: match.id, outcome };
+      state.mobileSlipOpen = true;
+      persistTicket();
+      render();
+      return;
+    }
     if (compactMarketNavigation) {
       state.stake = 0;
-      state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
+      state.selected = [createSelection(match.id, outcome)];
       state.focusedMarket = { eventId: match.id, outcome };
       state.mobileSlipOpen = isMobile;
       persistTicket();
@@ -2077,7 +2665,7 @@ app.addEventListener('click', (event) => {
     }
     if (['/', '/ethiopia', '/popular'].includes(currentPath())) {
       state.stake = 0;
-      state.selected = [{ eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away }];
+      state.selected = [createSelection(match.id, outcome)];
       state.focusedMarket = { eventId: match.id, outcome };
       persistTicket();
       navigate(`/event/${match.id}`);
@@ -2093,7 +2681,7 @@ app.addEventListener('click', (event) => {
       state.focusedMarket = { eventId: match.id, outcome };
     } else {
       if (!state.selected.length) state.stake = 0;
-      const selection = { eventId: match.id, outcome, odds: match.odds[outcome], home: match.home, away: match.away };
+      const selection = createSelection(match.id, outcome);
       state.selected = [selection];
       state.focusedMarket = { eventId: match.id, outcome };
     }
@@ -2149,6 +2737,165 @@ app.addEventListener('click', (event) => {
   }
   if (event.target.closest('[data-coming-soon]')) { showToast('The mobile application is planned after the web simulation is validated.'); return; }
 
+  const socialTab = event.target.closest('[data-social-tab]');
+  if (socialTab) { state.socialTab = socialTab.dataset.socialTab; render(); return; }
+  if (event.target.closest('[data-toggle-group-composer]')) {
+    state.groupComposerOpen = !state.groupComposerOpen;
+    render();
+    return;
+  }
+  const joinGroup = event.target.closest('[data-join-group]');
+  if (joinGroup) {
+    const group = groupById(joinGroup.dataset.joinGroup);
+    if (!group || group.joined) return;
+    group.joined = true;
+    group.memberCount += 1;
+    persistGroups();
+    showToast(`You joined ${group.name}.`);
+    render();
+    return;
+  }
+  const leaveGroup = event.target.closest('[data-leave-group]');
+  if (leaveGroup) {
+    const group = groupById(leaveGroup.dataset.leaveGroup);
+    if (!group) return;
+    group.joined = false;
+    group.memberCount = Math.max(0, group.memberCount - 1);
+    persistGroups();
+    navigate('/social');
+    return;
+  }
+  const toggleVisibility = event.target.closest('[data-toggle-group-visibility]');
+  if (toggleVisibility) {
+    const group = groupById(toggleVisibility.dataset.toggleGroupVisibility);
+    if (!group) return;
+    group.visibility = group.visibility === 'public' ? 'private' : 'public';
+    persistGroups();
+    render();
+    return;
+  }
+  const toggleShare = event.target.closest('[data-toggle-group-share]');
+  if (toggleShare) {
+    const id = toggleShare.dataset.toggleGroupShare;
+    state.groupShareOpen = state.groupShareOpen === id ? null : id;
+    render();
+    return;
+  }
+  const copyText_ = event.target.closest('[data-copy-text]');
+  if (copyText_) {
+    copyText(copyText_.dataset.copyText, copyText_.dataset.copyMessage || 'Copied.', 'Could not copy.');
+    return;
+  }
+  const loadGroupCode = event.target.closest('[data-load-group-code]');
+  if (loadGroupCode) {
+    const post = state.groupPosts.find((item) => item.id === loadGroupCode.dataset.loadGroupCode);
+    if (!post) return;
+    state.selected = [normalizeSelection(post.selection)];
+    state.stake = 0;
+    persistTicket();
+    navigate(`/event/${post.selection.eventId}`);
+    return;
+  }
+  const reactPost = event.target.closest('[data-react-post]');
+  if (reactPost) {
+    const post = state.groupPosts.find((item) => item.id === reactPost.dataset.reactPost);
+    if (!post) return;
+    post.reactions = Number(post.reactions || 0) + 1;
+    persistGroups();
+    render();
+    return;
+  }
+  const groupPeriod = event.target.closest('[data-group-period]');
+  if (groupPeriod) {
+    state.groupProfitPeriod = groupPeriod.dataset.groupPeriod;
+    render();
+    return;
+  }
+  const groupPanelTab = event.target.closest('[data-group-panel-tab]');
+  if (groupPanelTab) {
+    state.groupPanelTab = groupPanelTab.dataset.groupPanelTab;
+    render();
+    return;
+  }
+  const followMember = event.target.closest('[data-follow-member]');
+  if (followMember) {
+    const key = memberKey(followMember.dataset.followMember, followMember.dataset.memberId);
+    state.followedMembers = state.followedMembers.includes(key)
+      ? state.followedMembers.filter((item) => item !== key)
+      : [...state.followedMembers, key];
+    persistFollowedMembers();
+    render();
+    return;
+  }
+  const followAllMembers = event.target.closest('[data-follow-all-members]');
+  if (followAllMembers) {
+    const group = groupById(followAllMembers.dataset.followAllMembers);
+    if (!group) return;
+    const keys = (group.members || []).map((member) => memberKey(group.id, member.id));
+    state.followedMembers = Array.from(new Set([...state.followedMembers, ...keys]));
+    persistFollowedMembers();
+    showToast(`Following everyone in ${group.name}.`);
+    render();
+    return;
+  }
+
+  const chatReaction = event.target.closest('[data-react-chat]');
+  if (chatReaction) {
+    const message = state.groupChat.find((item) => item.id === chatReaction.dataset.reactChat);
+    if (!message) return;
+    message.reactions = message.reactions || { fire: 0, agree: 0 };
+    message.reactions[chatReaction.dataset.reaction] = Number(message.reactions[chatReaction.dataset.reaction] || 0) + 1;
+    persistGroups();
+    render();
+    return;
+  }
+  const markChatRead = event.target.closest('[data-mark-chat-read]');
+  if (markChatRead) {
+    const messages = groupChatFor(markChatRead.dataset.markChatRead);
+    state.chatReadAt[markChatRead.dataset.markChatRead] = messages.at(-1)?.createdAt || new Date().toISOString();
+    persistGroups();
+    render();
+    return;
+  }
+  const chatLatest = event.target.closest('[data-chat-latest]');
+  if (chatLatest) {
+    document.querySelector(`[data-group-id="${CSS.escape(chatLatest.dataset.chatLatest)}"] .group-chat-message:last-of-type`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+  const sharePickChat = event.target.closest('[data-share-pick-chat]');
+  if (sharePickChat) {
+    const group = groupById(sharePickChat.dataset.sharePickChat);
+    const form = sharePickChat.closest('form');
+    const selection = state.selected.at(-1);
+    const reason = form?.querySelector('[name="message"]')?.value.trim() || 'Sharing this pick with the group.';
+    const confidence = form?.querySelector('[name="confidence"]')?.value || 'Medium confidence';
+    if (!group?.joined || !selection) { showToast('Choose odds first, then share the pick here.'); return; }
+    state.groupChat = [...state.groupChat, { id: `CHAT-${Date.now().toString(36).toUpperCase()}`, groupId: group.id, user: state.user?.name || 'You', message: reason, kind: 'pick', confidence, pick: { selection: { ...selection }, stake: state.stake }, reactions: { fire: 0, agree: 0 }, createdAt: new Date().toISOString() }];
+    state.chatReadAt[group.id] = new Date().toISOString();
+    persistGroups();
+    render();
+    return;
+  }
+  const loadChatPick = event.target.closest('[data-load-chat-pick]');
+  if (loadChatPick) {
+    const message = state.groupChat.find((item) => item.id === loadChatPick.dataset.loadChatPick);
+    if (!message?.pick?.selection) return;
+    state.selected = [normalizeSelection(message.pick.selection)];
+    state.stake = Number(message.pick.stake || 0);
+    persistTicket();
+    navigate(`/event/${message.pick.selection.eventId}`);
+    return;
+  }
+  const openLiveRoom = event.target.closest('[data-open-live-room]');
+  if (openLiveRoom) { navigate(`/social/group/${encodeURIComponent(openLiveRoom.dataset.openLiveRoom)}/live`); return; }
+  const liveReaction = event.target.closest('[data-live-room-reaction]');
+  if (liveReaction) {
+    const id = liveReaction.dataset.liveRoomReaction;
+    state.liveRoomReactions[id] = Number(state.liveRoomReactions[id] || 0) + 1;
+    render();
+    return;
+  }
+
   const shelfButton = event.target.closest('[data-shelf-back], [data-shelf-forward]');
   if (shelfButton) {
     const id = shelfButton.dataset.shelfBack || shelfButton.dataset.shelfForward;
@@ -2180,6 +2927,24 @@ app.addEventListener('input', (event) => {
     if (sportsSlip && state.selected.length) sportsSlip.querySelector('.sports-slip-summary span:last-child strong').textContent = currency(state.stake * combined);
     const mobileSlip = event.target.closest('.mobile-slip-sheet');
     if (mobileSlip && state.selected.length) mobileSlip.querySelector('[data-mobile-slip-return]').textContent = currency(state.stake * combined);
+  }
+  if (event.target.matches('[data-search-input]')) {
+    const dropdown = event.target.closest('form')?.querySelector('.search-dropdown');
+    if (!dropdown) return;
+    const value = event.target.value;
+    dropdown.innerHTML = searchDropdownTemplate(value);
+    dropdown.classList.toggle('open', value.trim().length > 0);
+  }
+  if (event.target.matches('[data-group-chat-input]')) {
+    const groupId = event.target.closest('[data-group-chat-form]')?.dataset.groupId;
+    state.chatTypingGroupId = event.target.value.trim() ? groupId : null;
+    const indicator = event.target.closest('.group-chat')?.querySelector('[data-chat-typing]');
+    indicator?.classList.toggle('visible', Boolean(state.chatTypingGroupId));
+    window.clearTimeout(window.__rovvaTypingTimer);
+    window.__rovvaTypingTimer = window.setTimeout(() => {
+      state.chatTypingGroupId = null;
+      indicator?.classList.remove('visible');
+    }, 1400);
   }
 });
 
@@ -2214,9 +2979,110 @@ app.addEventListener('submit', (event) => {
     }
     signInDemo('Phone number', state.authPhone);
   }
+  if (event.target.matches('[data-create-group-form]')) {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const name = data.get('name')?.toString().trim() || '';
+    if (!name) return;
+    const group = {
+      id: `group-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || Date.now().toString(36)}`,
+      name,
+      tone: ['orange', 'blue', 'green', 'purple'][state.groups.length % 4],
+      visibility: data.get('visibility')?.toString() === 'private' ? 'private' : 'public',
+      description: data.get('description')?.toString().trim() || 'A new Rovva group.',
+      memberCount: 1,
+      code: generateGroupCode(),
+      winRate: 0,
+      streak: 'Just started',
+      joined: true,
+      owner: true,
+      profit: { '24h': 0, '7d': 0, '30d': 0, all: 0 },
+      members: [{ id: 'you', name: state.user?.name || 'You', handle: '@you', pnl: 0 }],
+    };
+    state.groups = [group, ...state.groups];
+    state.groupComposerOpen = false;
+    persistGroups();
+    navigate(`/social/group/${group.id}`);
+  }
+  if (event.target.matches('[data-group-code-form]')) {
+    event.preventDefault();
+    const code = new FormData(event.target).get('code')?.toString().trim().toUpperCase() || '';
+    if (!code) return;
+    const group = state.groups.find((item) => item.code.toUpperCase() === code);
+    if (group) {
+      if (!group.joined) { group.joined = true; group.memberCount += 1; persistGroups(); }
+      state.groupCodeError = '';
+      navigate(`/social/group/${group.id}`);
+      return;
+    }
+    const post = state.groupPosts.find((item) => item.id.toUpperCase() === code);
+    if (post) {
+      state.selected = [normalizeSelection(post.selection)];
+      state.stake = 0;
+      state.groupCodeError = '';
+      persistTicket();
+      navigate(`/event/${post.selection.eventId}`);
+      return;
+    }
+    state.groupCodeError = `No group or pick found for "${code}".`;
+    render();
+  }
+  if (event.target.matches('[data-group-post-form]')) {
+    event.preventDefault();
+    const groupId = event.target.dataset.groupId;
+    const group = groupById(groupId);
+    const selection = state.selected.at(-1);
+    if (!group || !selection) return;
+    const note = new FormData(event.target).get('note')?.toString().trim() || 'No comment.';
+    const post = {
+      id: generateGroupCode(),
+      groupId,
+      user: state.user?.name || 'You',
+      selection: { ...selection },
+      note,
+      confidence: 'Medium confidence',
+      reactions: 0,
+      stake: state.stake > 0 ? state.stake : 100,
+      createdAt: new Date().toISOString(),
+    };
+    state.groupPosts = [post, ...state.groupPosts];
+    persistGroups();
+    showToast('Pick posted to your group.');
+  }
+  if (event.target.matches('[data-group-chat-form]')) {
+    event.preventDefault();
+    const groupId = event.target.dataset.groupId;
+    const group = groupById(groupId);
+    const message = new FormData(event.target).get('message')?.toString().trim();
+    if (!group?.joined || !message) return;
+    state.groupChat = [...state.groupChat, {
+      id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
+      groupId,
+      user: state.user?.name || 'You',
+      message,
+      reactions: { fire: 0, agree: 0 },
+      createdAt: new Date().toISOString(),
+    }];
+    state.chatTypingGroupId = null;
+    state.chatReadAt[groupId] = new Date().toISOString();
+    persistGroups();
+    render();
+  }
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab') {
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+    if (dialog) {
+      const focusable = [...dialog.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (focusable.length) {
+        const first = focusable[0];
+        const last = focusable.at(-1);
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    }
+  }
   if (event.key === 'Escape' && state.transactionDetailId) { state.transactionDetailId = null; render(); return; }
   if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }
   if (event.key === 'Escape' && state.paymentModalOpen) { state.paymentModalOpen = false; render(); return; }
@@ -2232,12 +3098,25 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     document.querySelector('.search input')?.focus();
   }
+  if (event.key === 'Escape' && document.querySelector('.search-dropdown.open')) {
+    document.querySelectorAll('.search-dropdown.open').forEach((node) => node.classList.remove('open'));
+    document.activeElement?.blur();
+  }
 });
 
 document.addEventListener('click', (event) => {
   if (state.menuOpen && !event.target.closest('.header-actions')) { state.menuOpen = false; render(); }
   if (state.accountMenuOpen && !event.target.closest('.header-actions')) { state.accountMenuOpen = false; render(); }
   if (state.betFiltersOpen && !event.target.closest('.bets-filter-wrap')) { state.betFiltersOpen = false; render(); }
+  if (!event.target.closest('.search,.mobile-search-form')) {
+    document.querySelectorAll('.search-dropdown.open').forEach((node) => node.classList.remove('open'));
+  }
+});
+
+app.addEventListener('focusin', (event) => {
+  if (event.target.matches('[data-search-input]') && event.target.value.trim()) {
+    event.target.closest('form')?.querySelector('.search-dropdown')?.classList.add('open');
+  }
 });
 
 window.addEventListener('popstate', () => { syncSportsFilterFromRoute(); render(false); });

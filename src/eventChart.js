@@ -1,29 +1,34 @@
 import { createChart, CrosshairMode, LineSeries, LineType } from 'lightweight-charts';
+import { outcomeColors } from './data.js';
 
-const SERIES = [
-  ['home', '#f3bd31'],
-  ['draw', '#8f9aad'],
-  ['away', '#ef4765'],
-];
+const lightOutcomeColors = { home: '#a9760a', draw: '#5b6b86', away: '#d43257' };
+const CHART_THEME = {
+  dark: { text: '#7f8999', grid: '#292d36', crosshairLine: '#717887', crosshairLabelBg: '#292d36', crosshairMarkerBorder: '#0a0e13' },
+  light: { text: '#8991a1', grid: '#e3e6ec', crosshairLine: '#aab0ba', crosshairLabelBg: '#e3e6ec', crosshairMarkerBorder: '#ffffff' },
+};
 
 export function mountProbabilityChart(container, history) {
   if (!container || !Array.isArray(history) || history.length < 2) return () => {};
+
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const theme = isLight ? CHART_THEME.light : CHART_THEME.dark;
+  const SERIES = Object.entries(isLight ? lightOutcomeColors : outcomeColors);
 
   const chart = createChart(container, {
     autoSize: true,
     height: 310,
     layout: {
       background: { color: 'transparent' },
-      textColor: '#7f8999',
+      textColor: theme.text,
       attributionLogo: true,
     },
     grid: {
       vertLines: { visible: false },
-      horzLines: { color: '#292d36', style: 2 },
+      horzLines: { color: theme.grid, style: 2 },
     },
     crosshair: {
       mode: CrosshairMode.Normal,
-      vertLine: { color: '#717887', width: 1, style: 2, labelBackgroundColor: '#292d36' },
+      vertLine: { color: theme.crosshairLine, width: 1, style: 2, labelBackgroundColor: theme.crosshairLabelBg },
       horzLine: { visible: false, labelVisible: false },
     },
     rightPriceScale: {
@@ -73,7 +78,7 @@ export function mountProbabilityChart(container, history) {
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 5,
       crosshairMarkerBorderWidth: 2,
-      crosshairMarkerBorderColor: '#0a0e13',
+      crosshairMarkerBorderColor: theme.crosshairMarkerBorder,
       lastValueVisible: true,
       priceLineVisible: false,
       priceFormat: { type: 'custom', formatter: (value) => `${Math.round(value)}%`, minMove: 0.1 },

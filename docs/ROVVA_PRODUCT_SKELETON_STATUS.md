@@ -1,6 +1,6 @@
 # Rovva Product Skeleton Status and Next Steps
 
-**Status date:** 25 September 2026  
+**Status date:** 26 September 2026
 **Purpose:** Living reference for what the Rovva prototype currently accomplishes, what is only simulated, what remains missing, and the order in which the product should be completed.
 
 This document should be updated whenever a meaningful screen, state, or end-to-end flow is completed. It is not a claim that Rovva is a licensed or production-ready sportsbook.
@@ -34,7 +34,7 @@ These percentages are directional estimates used for planning, not measured engi
 | Area | Estimated completion | Meaning |
 | --- | ---: | --- |
 | Core match-betting interface | 85% | Discovery, match inspection and the full local fake-money betting lifecycle are represented. |
-| Full UI/UX skeleton | 50% | The customer happy path now works; edge states, mobile depth, social and operational screens remain. |
+| Full UI/UX skeleton | 55% | The customer happy path and a professional local wallet history now work; edge states, mobile depth, social and operational screens remain. |
 | Backend sportsbook simulator | 0–5% | There is no complete quote, ledger, bet, risk, settlement or reconciliation engine. |
 | Production-ready sportsbook | Under 15% | Licensing, real data, security, payments, compliance and production operations remain outside the current prototype. |
 
@@ -120,9 +120,25 @@ The strongest current work is the **core customer betting path**. The largest im
 - Pre-submission review with selection, accepted odds, stake, return and remaining balance
 - Confirmed-bet receipt with a persistent demo bet ID and timestamp
 - Persistent My Bets records with Open, Live and Settled tabs
+- Portfolio-style My Bets dashboard with account controls, open stake, potential return, available balance and returned-value summaries
+- Sportsbook-specific Open Bets, Live and History views using accepted odds, stake, potential/actual return, status, timestamps and persistent bet IDs
+- Responsive desktop table and mobile bet-history cards, including purposeful empty states
 - Win, loss and void settlement simulation
 - Fake-wallet stake debits, winning credits and void reversals
 - Persistent transaction history linked to the bet ID
+
+### Wallet history and receipts — Implemented locally
+
+- One chronological ETB ledger covering demo deposits, withdrawals, stakes, winnings and refunds
+- Reconciled opening balance, closing balance and current available balance
+- Wallet summary for open bets, pending withdrawals, net deposits and betting profit/loss
+- Filters for deposits, withdrawals, bets, winnings and refunds
+- Direction, signed amount, status, timestamp and running balance on every history row
+- Detailed transaction receipts with Rovva ID, provider reference, masked source/destination, gross amount, fee, net movement and linked bet
+- Processing timeline with initiated, authorized and completed timestamps
+- Downloadable demo account statement and individual text receipt
+- Mobile wallet and receipt layouts verified at a 390-pixel viewport
+- Explicit demo labeling so synthetic history cannot be confused with a bank or payment-provider record
 
 ### Visual system — Implemented
 
@@ -144,6 +160,7 @@ The following features may look functional but do not yet have the business syst
 - Odds, scores, events and chart history are synthetic.
 - Live events are visual simulations rather than provider-driven state.
 - Bet, wallet and transaction persistence use browser storage rather than an authoritative account ledger.
+- Wallet receipts and statement downloads are generated from local synthetic records. They are not tax documents, bank receipts or provider-confirmed records.
 - Settlement is manually simulated in My Bets rather than driven by a verified result provider.
 - Market suspension, stale prices, odds movement and quote expiry are not enforced.
 - Sports outside football are present mainly as navigation concepts; they do not have equal product depth.
@@ -170,11 +187,16 @@ The following features may look functional but do not yet have the business syst
 ### Wallet and account
 
 - Fake ETB wallet balance — implemented
-- Transaction history — implemented
+- Categorized transaction history and filters — implemented locally
+- Detailed deposit, withdrawal and bet receipts — implemented locally
+- Downloadable statement and receipts — implemented locally
 - Stake debit and winning-return credit — implemented
 - Void transaction presentation — implemented
-- Insufficient-balance state
-- Pending transaction state
+- Insufficient-balance state — implemented for bet placement; dedicated wallet state still required
+- Pending transaction presentation — supported by the ledger; initiation and processing flow still required
+- Real deposit and withdrawal initiation, provider callbacks and reconciliation
+- Authoritative append-only server ledger and idempotent transaction processing
+- Statement date-range filters and production document formats
 - Profile and account settings
 - Notification preferences
 - KYC-required placeholder state for future regulated operation

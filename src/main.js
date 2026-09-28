@@ -6,6 +6,7 @@ import { createSelection, eventById, events, normalizeSelection, outcomeColors, 
 import { translate } from './i18n.js';
 import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
 import { fromMinorUnits } from './domain/money.js';
+import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, supabaseConfigured } from './auth/supabase.js';
 
 const app = document.querySelector('#app');
 const demoIdFactory = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -13,7 +14,7 @@ const safeJson = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 const savedTicket = safeJson('rovva-ticket', []);
-const savedSession = safeJson('rovva-session', null);
+const savedSession = null;
 
 const demoGroups = [
   { id: 'group-city', name: 'City Group', tone: 'orange', visibility: 'public', description: 'Addis-based group backing Ethiopian Premier League favorites.', memberCount: 24, code: 'CITY24', winRate: 64, streak: '7-day streak', joined: true, owner: true,
@@ -696,21 +697,52 @@ function downloadTextFile(filename, contents) {
   URL.revokeObjectURL(url);
 }
 
-function signInDemo(provider, identity = '') {
-  const restoredBalance = Number(state.accountWallet?.balance ?? 1000);
+function applyAuthSession(session) {
+  if (!session?.user) {
+    state.user = null;
+    persistSession();
+    render();
+    return;
+  }
+  const metadata = session.user.user_metadata || {};
   state.user = {
-    id: 'rovva-demo-user',
-    name: 'Demo Player',
-    provider,
-    identity,
-    balance: Math.round(restoredBalance * 100) / 100,
-    avatarGradient: randomAvatarGradientClass(),
+    id: session.user.id,
+    name: metadata.full_name || metadata.name || session.user.email?.split('@')[0] || 'Rovva player',
+    provider: session.user.app_metadata?.provider || 'OAuth',
+    identity: session.user.email || session.user.phone || '',
+    balance: Number(state.accountWallet?.balance ?? 0),
+    avatarGradient: userAvatarGradientClass(),
   };
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
   persistSession();
-  showToast(`Signed in with ${provider}. Your demo balance is ${currency(state.user.balance)}.`);
+  render();
+  loadBackendAccount();
+}
+
+async function beginProviderAuth(provider) {
+  state.authError = '';
+  if (!supabaseConfigured) {
+    state.authError = 'Authentication is not configured yet. Add the Supabase project keys to the local environment.';
+    render();
+    return;
+  }
+  try {
+    await signInWithProvider(provider);
+  } catch (error) {
+    state.authError = error instanceof Error ? error.message : 'Could not start sign-in.';
+    render();
+  }
+}
+
+async function bootstrapAuth() {
+  try {
+    applyAuthSession(await getAuthSession());
+    subscribeToAuthChanges((session) => applyAuthSession(session));
+  } catch (error) {
+    console.error('Auth bootstrap failed', error);
+  }
 }
 
 function demoOpenBetsValue() {
@@ -898,7 +930,7 @@ function authModalTemplate() {
   const error = state.authError ? `<p class="auth-error" role="alert">${escapeHtml(state.authError)}</p>` : '';
   const body = state.authStep === 'phone'
     ? `<h2 id="auth-modal-title">Enter your phone number</h2>
-       <p id="auth-modal-description">We will send a simulated verification code for this demo.</p>
+       <p id="auth-modal-description">Phone sign-in will be added after Google and Apple authentication are live.</p>
        <form class="phone-auth-form" data-phone-auth>
          <label><span>Phone number</span><div class="phone-input-wrap"><strong>🇪🇹 +251</strong><input name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="912 345 678" value="${escapeHtml(state.authPhone.replace('+251 ', ''))}" autofocus /></div></label>
          ${error}
@@ -906,7 +938,7 @@ function authModalTemplate() {
        </form>`
     : state.authStep === 'otp'
       ? `<h2 id="auth-modal-title">Check your phone</h2>
-         <p id="auth-modal-description">Enter the six-digit code sent to <strong>${escapeHtml(state.authPhone)}</strong>.</p>
+         <p id="auth-modal-description">Phone sign-in is not enabled yet.</p>
          <form class="phone-auth-form otp-form" data-otp-auth>
            <label><span>Verification code</span><input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" autofocus /></label>
            <small>Demo code: <b>251251</b></small>
@@ -914,11 +946,11 @@ function authModalTemplate() {
            <button type="submit">Verify and continue</button>
          </form>`
       : `<h2 id="auth-modal-title">Sign in to Rovva</h2>
-         <p id="auth-modal-description">Continue to place demo bets, track your picks and use your fake ETB wallet.</p>
+         <p id="auth-modal-description">Sign in securely with your Google or Apple account to continue using Rovva's demo wallet.</p>
          <div class="auth-provider-list">
-           <button class="auth-provider google" type="button" data-demo-provider="Google"><svg class="google-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.91h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.33 2.98-7.4Z"/><path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.62-2.37l-3.24-2.54c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.13H3.04v2.62A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.39 13.92A6.02 6.02 0 0 1 6.08 12c0-.67.11-1.32.31-1.92V7.46H3.04A10 10 0 0 0 2 12c0 1.61.39 3.13 1.04 4.54l3.35-2.62Z"/><path fill="#EA4335" d="M12 5.95c1.47 0 2.79.51 3.83 1.5L18.7 4.57A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.96 5.46l3.35 2.62C7.18 7.71 9.39 5.95 12 5.95Z"/></svg>Continue with Google</button>
-           <button class="auth-provider apple" type="button" data-demo-provider="Apple"><span class="apple-mark" aria-hidden="true">&#63743;</span>Continue with Apple</button>
-           <button class="auth-provider phone" type="button" data-phone-start><svg class="phone-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 3.5 9.6 8 7.8 9.7c1.2 2.5 3.2 4.5 5.7 5.7l1.7-1.8 4.5 2.4-.6 3.6c-.2.8-.9 1.4-1.8 1.4C9.4 21 3 14.6 3 6.7c0-.9.6-1.6 1.4-1.8l2.8-.6Z"/></svg>Continue with phone number</button>
+           <button class="auth-provider google" type="button" data-auth-provider="google"><svg class="google-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.91h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.33 2.98-7.4Z"/><path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.62-2.37l-3.24-2.54c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.13H3.04v2.62A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.39 13.92A6.02 6.02 0 0 1 6.08 12c0-.67.11-1.32.31-1.92V7.46H3.04A10 10 0 0 0 2 12c0 1.61.39 3.13 1.04 4.54l3.35-2.62Z"/><path fill="#EA4335" d="M12 5.95c1.47 0 2.79.51 3.83 1.5L18.7 4.57A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.96 5.46l3.35 2.62C7.18 7.71 9.39 5.95 12 5.95Z"/></svg>Continue with Google</button>
+           <button class="auth-provider apple" type="button" data-auth-provider="apple"><span class="apple-mark" aria-hidden="true">&#63743;</span>Continue with Apple</button>
+           <button class="auth-provider phone" type="button" data-phone-start disabled title="Phone sign-in coming later"><svg class="phone-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 3.5 9.6 8 7.8 9.7c1.2 2.5 3.2 4.5 5.7 5.7l1.7-1.8 4.5 2.4-.6 3.6c-.2.8-.9 1.4-1.8 1.4C9.4 21 3 14.6 3 6.7c0-.9.6-1.6 1.4-1.8l2.8-.6Z"/></svg>Phone sign-in coming later</button>
          </div>`;
   return `<div class="auth-modal-overlay" data-auth-overlay>
     <section class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" aria-describedby="auth-modal-description">
@@ -2875,16 +2907,17 @@ app.addEventListener('click', async (event) => {
     render();
     return;
   }
-  const demoProvider = event.target.closest('[data-demo-provider]');
-  if (demoProvider) {
-    signInDemo(demoProvider.dataset.demoProvider);
+  const authProvider = event.target.closest('[data-auth-provider]');
+  if (authProvider) {
+    beginProviderAuth(authProvider.dataset.authProvider);
     return;
   }
   if (event.target.closest('[data-demo-logout]')) {
+    await signOut();
     state.user = null;
     state.accountMenuOpen = false;
     persistSession();
-    showToast('You have logged out of the demo account.');
+    showToast('You have logged out of Rovva.');
     return;
   }
   if (event.target.closest('[data-account-toggle]')) {
@@ -3952,7 +3985,9 @@ app.addEventListener('submit', (event) => {
       render();
       return;
     }
-    signInDemo('Phone number', state.authPhone);
+    state.authError = 'Phone sign-in is not enabled yet.';
+    state.authStep = 'providers';
+    render();
   }
   if (event.target.matches('[data-create-group-form]')) {
     event.preventDefault();
@@ -4205,3 +4240,4 @@ syncSportsFilterFromRoute();
 persistTicket();
 render(false);
 loadBackendEvents();
+bootstrapAuth();

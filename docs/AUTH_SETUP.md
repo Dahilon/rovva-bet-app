@@ -1,0 +1,38 @@
+# Rovva authentication setup
+
+Rovva now uses Supabase Auth for Google and Apple sign-in. Phone authentication is intentionally disabled for this phase.
+
+## Local configuration
+
+1. Copy `.env.example` to `.env`.
+2. Start the local Supabase stack from this directory:
+
+   ```bash
+   npx supabase start
+   ```
+
+3. Run `npx supabase status` and copy the local API URL and anon key into `.env` as `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+4. Add the Google and Apple OAuth credentials to the four `SUPABASE_AUTH_EXTERNAL_*` variables in `.env`.
+5. Start the web app with `npm run dev`.
+
+The local OAuth callback is:
+
+```text
+http://127.0.0.1:54321/auth/v1/callback
+```
+
+Google and Apple must allow that callback URL. The app callback after authentication is:
+
+```text
+http://127.0.0.1:5175
+```
+
+## Provider setup
+
+Google requires a Web OAuth client in Google Cloud. Add `http://127.0.0.1:5175` as an authorized JavaScript origin and the Supabase callback above as an authorized redirect URI.
+
+Apple requires an Apple Services ID, a Sign in with Apple key, a Team ID, and a generated client secret. Apple web client secrets must be rotated every six months, so the `.p8` key must remain in a secure password manager and never enter git.
+
+## Important boundary
+
+The Supabase session token is now attached to Rovva API requests. The Node backend still needs its JWT verification middleware before authenticated wallet, betting, or squad requests are considered production-ready. Until that backend step is completed, this remains a development authentication integration only.

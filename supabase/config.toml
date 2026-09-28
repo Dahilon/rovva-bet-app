@@ -1,0 +1,23 @@
+# Local Supabase Auth configuration for Google and Apple.
+# Provider secrets are read from the local .env file and must never be committed.
+
+project_id = "rovva-local"
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:5175"
+additional_redirect_urls = ["http://localhost:5175"]
+
+[auth.external.google]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_SECRET)"
+
+[auth.external.apple]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_APPLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET)"
+
+# Phone authentication is intentionally disabled for this phase.
+[auth.sms]
+enable_signup = false

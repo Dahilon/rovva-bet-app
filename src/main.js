@@ -1,8 +1,9 @@
 import './style.css';
 import depositCoin from './assets/deposit.webp';
+import tradeCoin from './assets/trade.webp';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, rovvaDataProvider, shelves } from './data.js';
 import { translate } from './i18n.js';
-import { mountProbabilityChart } from './eventChart.js';
+import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
 
 const app = document.querySelector('#app');
 const safeJson = (key, fallback) => {
@@ -125,8 +126,12 @@ const savedGroups = safeJson('rovva-groups', null);
 const savedGroupPosts = safeJson('rovva-group-posts', null);
 const savedGroupChat = safeJson('rovva-group-chat', null);
 const savedChatReadAt = safeJson('rovva-chat-read-at', {});
+const savedGroupInvites = safeJson('rovva-group-invites', null);
+const savedCampaigns = safeJson('rovva-group-campaigns', null);
+const savedFriends = safeJson('rovva-friends', null);
 const savedGroupIds = new Set(Array.isArray(savedGroups) ? savedGroups.map((group) => group.id) : []);
 const hydratedGroups = Array.isArray(savedGroups) ? [...savedGroups, ...allDemoGroups.filter((group) => !savedGroupIds.has(group.id))] : allDemoGroups;
+hydratedGroups.forEach((group) => { if (!group.positionSharing) group.positionSharing = 'all'; });
 
 const state = {
   locale: localStorage.getItem('rovva-locale') || 'en',
@@ -153,6 +158,7 @@ const state = {
   receipt: null,
   betException: null,
   betExceptionReturnPath: null,
+  shareComposer: null,
   betTab: 'open',
   expandedBetId: null,
   betHistoryFilter: 'all',
@@ -165,6 +171,8 @@ const state = {
   expandedSports: [],
   eventTab: 'overview',
   chartRange: '1D',
+  profileRange: '7d',
+  profileMetric: 'balance',
   mobileSearchOpen: false,
   mobileSlipOpen: false,
   toast: '',
@@ -173,13 +181,24 @@ const state = {
   groupPosts: Array.isArray(savedGroupPosts) ? savedGroupPosts : demoGroupPosts,
   groupChat: Array.isArray(savedGroupChat) ? savedGroupChat : demoGroupChat,
   chatReadAt: savedChatReadAt && typeof savedChatReadAt === 'object' ? savedChatReadAt : {},
+  groupInvites: Array.isArray(savedGroupInvites) ? savedGroupInvites : [],
+  friends: Array.isArray(savedFriends) ? savedFriends : ['aisha', 'kibet', 'wanjiru'],
+  campaigns: Array.isArray(savedCampaigns) ? savedCampaigns : [],
   chatTypingGroupId: null,
   liveRoomReactions: {},
   socialTab: 'discover',
   groupComposerOpen: false,
+  groupInviteOpen: null,
   groupCodeError: '',
   groupShareOpen: null,
-  groupPanelTab: 'members',
+  groupInviteSheetOpen: null,
+  squadNameEditorOpen: null,
+  positionSharingPickerOpen: null,
+  squadInviteOpen: false,
+  squadFriendsOpen: null,
+  squadMembersTab: 'all',
+  groupPanelTab: 'chat',
+  groupPositionFilter: 'all',
   groupProfitPeriod: '24h',
   followedMembers: Array.isArray(savedFollowedMembers) ? savedFollowedMembers : [],
   dataStatus: 'ready',
@@ -190,6 +209,7 @@ let railObserver;
 let toastTimer;
 let featuredTimer;
 let destroyEventChart = () => {};
+let destroyProfileChart = () => {};
 
 const bettingExceptionStates = [
   { id: 'odds-changed', label: 'Odds changed', tag: 'Review required', title: 'The odds changed', detail: 'The price moved before acceptance. Your original selection is still safe, but you must review the updated odds before continuing.', primary: 'Accept updated odds', secondary: 'Keep selection and close' },
@@ -217,7 +237,7 @@ const navItems = [
   ['/sports/live', 'Live'],
   ['/sports', 'Sports'],
   ['/sports/football', 'Football'],
-  ['/social', 'Social'],
+  ['/social', 'Squad'],
 ];
 
 
@@ -238,7 +258,7 @@ function syncSportsFilterFromRoute(path = `${currentPath()}${window.location.sea
   const league = url.searchParams.get('league');
   if (route === '/sports/live' || route === '/live' || route === '/sports') {
     const category = url.searchParams.get('category');
-    const supportedCategory = ['football', 'basketball', 'boxing', 'cricket'].includes(category);
+    const supportedCategory = [...sportsFilters, ...africaSportsCatalogue.flatMap((item) => [item, ...(item.children || [])]).map(({ id }) => id)].includes(category);
     state.sportsFilter = route === '/sports' && supportedCategory ? category : 'live';
     state.focusedMarket = null;
   }
@@ -264,6 +284,13 @@ function navigate(path, { replace = false, keepMobileSlip = false } = {}) {
   state.mobileSearchOpen = false;
   state.sportsFilterPanelOpen = false;
   state.groupComposerOpen = false;
+  state.groupInviteOpen = null;
+  state.groupInviteSheetOpen = null;
+  state.squadNameEditorOpen = null;
+  state.positionSharingPickerOpen = null;
+  state.squadInviteOpen = false;
+  state.squadFriendsOpen = null;
+  state.shareComposer = null;
   state.groupShareOpen = null;
   state.groupCodeError = '';
   if (!keepMobileSlip) state.mobileSlipOpen = false;
@@ -308,6 +335,12 @@ function persistGroups() {
   localStorage.setItem('rovva-group-posts', JSON.stringify(state.groupPosts));
   localStorage.setItem('rovva-group-chat', JSON.stringify(state.groupChat));
   localStorage.setItem('rovva-chat-read-at', JSON.stringify(state.chatReadAt));
+  localStorage.setItem('rovva-group-invites', JSON.stringify(state.groupInvites));
+  localStorage.setItem('rovva-group-campaigns', JSON.stringify(state.campaigns));
+}
+
+function persistFriends() {
+  localStorage.setItem('rovva-friends', JSON.stringify(state.friends));
 }
 
 function persistFollowedMembers() {
@@ -326,6 +359,40 @@ function memberKey(groupId, memberId) {
 
 function groupById(id) {
   return state.groups.find((group) => group.id === id);
+}
+
+function currentUserId() {
+  return state.user?.id || 'you';
+}
+
+function canManageGroup(group) {
+  return Boolean(group?.owner || group?.ownerId === currentUserId() || group?.adminIds?.includes(currentUserId()));
+}
+
+function isGroupOwner(group) {
+  return Boolean(group?.owner || group?.ownerId === currentUserId());
+}
+
+function isGroupAdmin(group, memberId) {
+  return Boolean(memberId && (memberId === (group?.ownerId || 'you') || group?.adminIds?.includes(memberId)));
+}
+
+function groupInvitesFor(id) {
+  return state.groupInvites.filter((invite) => invite.groupId === id);
+}
+
+function campaignsForGroup(id) {
+  return state.campaigns.filter((campaign) => campaign.groupId === id).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+}
+
+function inviteCandidatesFor(group) {
+  const existing = new Set((group.members || []).map((member) => member.id));
+  const pending = new Set(groupInvitesFor(group.id).filter((invite) => invite.status === 'pending').map((invite) => invite.memberId));
+  const candidates = [];
+  state.groups.flatMap((item) => item.members || []).forEach((member) => {
+    if (!existing.has(member.id) && !pending.has(member.id) && !candidates.some((candidate) => candidate.id === member.id)) candidates.push(member);
+  });
+  return candidates.slice(0, 12);
 }
 
 function groupPostsFor(id) {
@@ -389,8 +456,49 @@ function copyText(value, successMessage, failureMessage) {
   navigator.clipboard.writeText(value).then(() => showToast(successMessage)).catch(() => showToast(failureMessage));
 }
 
+async function shareMatchNatively(title, url) {
+  if (typeof navigator.share !== 'function' || !window.isSecureContext) return false;
+  try {
+    await navigator.share({ title: `Rovva · ${title}`, text: `Check out ${title} on Rovva.`, url });
+    return true;
+  } catch (error) {
+    if (error?.name === 'AbortError') return true;
+    try {
+      await navigator.share({ title: `Rovva · ${title}`, url });
+      return true;
+    } catch (retryError) {
+      return retryError?.name === 'AbortError';
+    }
+  }
+}
+
+// TODO: Replace the generic native-share URL with Rovva's custom match-share flow.
+// Create a stable `/share/match/:eventId` route that returns match-specific Open Graph
+// and Twitter metadata plus a generated preview image (teams, date, probabilities,
+// and Rovva branding), then pass that URL to navigator.share. This is the future
+// Polymarket-style link preview experience; keep the current native-share fallback
+// until the share route and image generation are backed by real event data.
+
 function betStatusLabel(status) {
   return status === 'cashed_out' ? 'Cashed out' : `${status || 'open'}`.replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function eventSettlementState(event) {
+  if (event.status === 'final' || event.status === 'settled' || event.status === 'void') {
+    return { status: event.status === 'void' ? 'void' : 'final', outcome: event.resultOutcome || null, label: event.resultLabel || (event.status === 'void' ? 'Market voided' : 'Final result'), score: event.finalScore || event.score || 'Final' };
+  }
+  const bet = [...state.bets].filter((item) => item.eventId === event.id && ['won', 'lost', 'void'].includes(item.status)).sort((a, b) => new Date(b.settledAt) - new Date(a.settledAt))[0];
+  if (!bet) return null;
+  const outcome = bet.settlementOutcome || (bet.status === 'won' ? bet.outcome : null);
+  return { status: bet.status === 'void' ? 'void' : 'final', outcome, label: bet.status === 'void' ? 'Market voided' : outcome ? (outcome === 'home' ? event.home : outcome === 'away' ? event.away : 'Draw') : 'Final result', score: bet.finalScore || event.score || 'Final' };
+}
+
+function settlementResultBanner(bet) {
+  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  if (!settled) return '';
+  const won = bet.status === 'won';
+  const voided = bet.status === 'void';
+  return `<div class="bet-settlement-result ${won ? 'won' : voided ? 'void' : 'lost'}"><span aria-hidden="true">${won ? '✓' : voided ? '↺' : '×'}</span><div><small>${voided ? 'Settlement' : 'Outcome'}</small><strong>${voided ? 'Market voided' : escapeHtml(bet.selectionLabel)}</strong><p>${voided ? 'Stake returned according to the demo void rule.' : won ? 'Winning selection · return credited' : 'Selection did not win'}</p></div></div>`;
 }
 
 function betReturnedAmount(bet) {
@@ -437,6 +545,7 @@ function betTicketCardTemplate(bet) {
       <span class="bet-ticket-status ${escapeHtml(bet.status)}">${bet.status === 'live' ? '<i class="bet-live-dot" aria-hidden="true"></i>' : ''}${escapeHtml(betStatusLabel(bet.status).toUpperCase())}</span>
       <span class="bet-ticket-id">Bet ${escapeHtml(bet.id)}</span>
     </div>
+    ${settlementResultBanner(bet)}
     <a class="bet-ticket-match" href="/event/${escapeHtml(bet.eventId)}" data-link>
       <strong>${escapeHtml(bet.home)} <em>vs</em> ${escapeHtml(bet.away)}</strong>
       <small>${escapeHtml(match?.league || 'Football')}</small>
@@ -475,6 +584,7 @@ function betTicketCardTemplate(bet) {
         <a href="/event/${escapeHtml(bet.eventId)}" data-link>Open match</a>
         ${walletRecords[0] ? `<button type="button" data-transaction-detail="${escapeHtml(walletRecords[0].id)}">View wallet transaction</button>` : ''}
         <button type="button" data-copy-bet-id="${escapeHtml(bet.id)}">Copy Bet ID</button>
+        ${state.groups.some((group) => group.joined) ? `<button type="button" data-open-share-composer="${escapeHtml(bet.eventId)}" data-share-bet-id="${escapeHtml(bet.id)}">Share with a group</button>` : ''}
       </div>
     </div>` : ''}
   </article>`;
@@ -568,6 +678,39 @@ function demoOpenBetsValue() {
     .reduce((total, bet) => total + Number(bet.stake || 0), 0);
 }
 
+function profileAnalytics() {
+  const active = state.bets.filter((bet) => ['pending', 'open', 'live', 'under_review'].includes(bet.status));
+  const settled = state.bets.filter((bet) => ['won', 'lost', 'void', 'cashed_out'].includes(bet.status));
+  const totalStake = state.bets.reduce((sum, bet) => sum + Number(bet.stake || 0), 0);
+  const returned = settled.reduce((sum, bet) => sum + Number(betReturnedAmount(bet) || 0), 0);
+  const net = returned - settled.reduce((sum, bet) => sum + Number(bet.stake || 0), 0);
+  const wins = settled.filter((bet) => bet.status === 'won').length;
+  const averageOdds = state.bets.length ? state.bets.reduce((sum, bet) => sum + Number(bet.odds || 0), 0) / state.bets.length : 0;
+  return { active, settled, totalStake, returned, net, wins, averageOdds, winRate: settled.length ? Math.round((wins / settled.length) * 100) : 0 };
+}
+
+function profileSeries(metric, range, analytics) {
+  const count = range === '7d' ? 7 : range === '30d' ? 10 : 14;
+  const ending = metric === 'balance' ? Number(state.user.balance || 0) : metric === 'profit' ? analytics.net : analytics.totalStake;
+  const volatility = metric === 'balance' ? 74 : metric === 'profit' ? 46 : 38;
+  return Array.from({ length: count }, (_, index) => {
+    const distance = count - 1 - index;
+    const wave = Math.sin(index * 1.65) * volatility + ((index % 3) - 1) * volatility * .45;
+    return Math.max(0, ending - distance * (metric === 'stake' ? 21 : 16) + wave);
+  }).map((value, index, array) => index === array.length - 1 ? ending : value);
+}
+
+function profileChartTemplate(analytics) {
+  const metric = state.profileMetric;
+  const series = profileSeries(metric, state.profileRange, analytics);
+  const label = metric === 'balance' ? 'Balance' : metric === 'profit' ? 'Net profit / loss' : 'Stake volume';
+  const current = series.at(-1) || 0;
+  const days = state.profileRange === '7d' ? 7 : state.profileRange === '30d' ? 30 : 90;
+  const end = Math.floor(Date.now() / 86400000) * 86400;
+  const history = series.map((value, index) => ({ time: end - (series.length - 1 - index) * Math.round(days / (series.length - 1)) * 86400, value }));
+  return `<section class="profile-performance panel-card"><header><div><span>DEMO PERFORMANCE</span><h2>${label}</h2><strong class="${metric === 'profit' ? (current < 0 ? 'negative' : current > 0 ? 'positive' : '') : ''}">${metric === 'profit' && current > 0 ? '+' : ''}${currency(current)}</strong></div><nav class="profile-range-toggle">${[['7d', '7D'], ['30d', '30D'], ['all', 'All']].map(([id, labelText]) => `<button type="button" class="${state.profileRange === id ? 'active' : ''}" data-profile-range="${id}">${labelText}</button>`).join('')}</nav></header><div class="profile-chart event-chart" data-profile-chart data-profile-history="${escapeHtml(JSON.stringify(history))}" data-profile-label="${escapeHtml(label)}"></div><nav class="profile-metric-toggle">${[['balance', 'Balance'], ['profit', 'Profit / loss'], ['stake', 'Stake volume']].map(([id, labelText]) => `<button type="button" class="${metric === id ? 'active' : ''}" data-profile-metric="${id}">${labelText}</button>`).join('')}</nav><p>● Synthetic account activity for interface testing only.</p></section>`;
+}
+
 function headerTemplate() {
   const accountActions = state.user
     ? `<a class="account-summary open-bets" href="/my-bets" data-link><small>Open bets</small><strong>${currency(demoOpenBetsValue())}</strong></a>
@@ -586,7 +729,7 @@ function headerTemplate() {
           <span aria-hidden="true">⌕</span>
           <input name="q" data-search-input aria-label="${t('Search matches, teams, leagues')}" placeholder="${t('Search matches, teams, leagues')}" autocomplete="off" />
           <kbd>/</kbd>
-          <div class="search-dropdown"></div>
+          <div class="search-dropdown">${searchQuickSportsTemplate()}</div>
         </form>
         <div class="header-actions">
           <label class="language-select" aria-label="${t('Language')}">
@@ -773,19 +916,23 @@ function betFlowModalTemplate() {
   if (state.receipt) {
     const bet = state.receipt;
     const detailsMode = bet.receiptMode === 'details';
+    const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+    const resultTone = bet.status === 'won' ? 'won' : bet.status === 'void' ? 'void' : bet.status === 'lost' ? 'lost' : 'open';
     const statusLabel = bet.status === 'cashed_out' ? 'Cashed out' : `${bet.status || 'open'}`.replace(/^./, (letter) => letter.toUpperCase());
     const returned = bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : bet.status === 'cashed_out' ? bet.returnedAmount : 0;
     return `<div class="bet-flow-overlay" data-bet-flow-overlay>
       <section class="bet-flow-modal receipt-modal" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
         <button class="bet-flow-close" type="button" data-close-receipt aria-label="Close bet receipt">×</button>
-        <div class="receipt-check ${detailsMode ? 'details' : ''}" aria-hidden="true">${detailsMode ? '≡' : '✓'}</div>
-        <span>${detailsMode ? 'Demo bet record' : 'Demo bet accepted'}</span>
-        <h2 id="receipt-title">${detailsMode ? 'Bet details' : 'Your bet is confirmed'}</h2>
+        <div class="receipt-check ${detailsMode ? 'details' : ''} ${resultTone}" aria-hidden="true">${settled ? (bet.status === 'won' ? '✓' : bet.status === 'void' ? '↺' : '×') : detailsMode ? '≡' : '✓'}</div>
+        <span>${settled ? 'Demo settlement recorded' : detailsMode ? 'Demo bet record' : 'Demo bet accepted'}</span>
+        <h2 id="receipt-title">${settled ? `Outcome: ${escapeHtml(bet.status === 'void' ? 'Market voided' : bet.selectionLabel)}` : detailsMode ? 'Bet details' : 'Your bet is confirmed'}</h2>
         <p>${escapeHtml(bet.home)} vs ${escapeHtml(bet.away)}</p>
+        ${settled ? `<div class="receipt-outcome-note ${resultTone}"><strong>${bet.status === 'won' ? 'Winning selection' : bet.status === 'void' ? 'Stake returned' : bet.status === 'cashed_out' ? 'Cash-out completed' : 'Selection lost'}</strong><span>${bet.status === 'won' ? 'Your demo return was credited to the wallet.' : bet.status === 'void' ? 'This market was voided in the demo.' : bet.status === 'cashed_out' ? 'The demo cash-out value was credited.' : 'No return was credited for this selection.'}</span></div>` : ''}
         <div class="receipt-selection"><small>${escapeHtml(bet.selectionLabel)}</small><strong>${Number(bet.odds).toFixed(2)}x</strong></div>
-        <dl><div><dt>Status</dt><dd class="receipt-status ${escapeHtml(bet.status)}">${escapeHtml(statusLabel)}</dd></div><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>${returned > 0 ? 'Returned' : 'Potential return'}</dt><dd>${currency(returned || bet.potentialReturn)}</dd></div>${!detailsMode && Number.isFinite(bet.balanceAfter) ? `<div><dt>Available balance</dt><dd>${currency(bet.balanceAfter)}</dd></div>` : ''}<div><dt>Bet ID</dt><dd>${escapeHtml(bet.id)}</dd></div><div><dt>Accepted</dt><dd>${escapeHtml(formatTimestamp(bet.acceptedAt))}</dd></div></dl>
+        <dl><div><dt>Status</dt><dd class="receipt-status ${escapeHtml(bet.status)}">${escapeHtml(statusLabel)}</dd></div><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>${settled ? 'Actual return' : 'Potential return'}</dt><dd>${currency(settled ? returned : bet.potentialReturn)}</dd></div>${!detailsMode && Number.isFinite(bet.balanceAfter) ? `<div><dt>Available balance</dt><dd>${currency(bet.balanceAfter)}</dd></div>` : ''}<div><dt>Bet ID</dt><dd>${escapeHtml(bet.id)}</dd></div><div><dt>${settled ? 'Settled' : 'Accepted'}</dt><dd>${escapeHtml(formatTimestamp(settled ? bet.settledAt : bet.acceptedAt))}</dd></div></dl>
         ${detailsMode ? '' : '<button class="bet-flow-primary" type="button" data-view-my-bets>View in Portfolio</button>'}
         <button class="bet-flow-secondary" type="button" data-view-bet-match="${escapeHtml(bet.eventId)}">View match</button>
+        ${state.groups.some((group) => group.joined) ? `<button class="bet-flow-secondary" type="button" data-open-share-composer="${escapeHtml(bet.eventId)}" data-share-bet-id="${escapeHtml(bet.id)}">Share with a group</button>` : ''}
         <button class="receipt-tertiary" type="button" data-close-receipt>${detailsMode ? 'Back to My Bets' : 'Keep browsing'}</button>
         <small>Simulation only. No real-money wager was placed.</small>
       </section>
@@ -842,9 +989,16 @@ function settingsMenuTemplate() {
 
 function oddsButton(event, key, compact = false) {
   const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
-  return `<button class="odds-button ${compact ? 'compact' : ''} ${selected ? 'selected' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}">
-    ${compact ? '' : `<span>${t(outcomeLabel(key))}</span>`}<strong>${event.odds[key]}</strong>
+  const closed = Boolean(eventSettlementState(event));
+  return `<button class="odds-button ${compact ? 'compact' : ''} ${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}>
+    ${compact ? '' : `<span>${t(outcomeLabel(key))}</span>`}<strong>${closed ? 'Final' : event.odds[key]}</strong>
   </button>`;
+}
+
+function betFlowStepper(active = 'select') {
+  const steps = [['select', 'Select'], ['stake', 'Stake'], ['review', 'Review'], ['confirm', 'Confirm']];
+  const index = steps.findIndex(([id]) => id === active);
+  return `<nav class="bet-flow-stepper" aria-label="Bet flow progress">${steps.map(([id, label], stepIndex) => `<span class="${stepIndex < index ? 'done' : ''} ${stepIndex === index ? 'active' : ''}"><i aria-hidden="true">${stepIndex < index ? '✓' : stepIndex + 1}</i>${label}</span>`).join('')}</nav>`;
 }
 
 function eventCardTemplate(event) {
@@ -958,6 +1112,7 @@ function featuredChartTemplate(event) {
 function featuredTemplate() {
   const featuredEvents = featuredEventIds.map(eventById).filter(Boolean);
   const event = featuredEvents[state.featuredIndex % featuredEvents.length];
+  const closed = Boolean(eventSettlementState(event));
   const eventStatus = event.status === 'live' ? `${t('Live')} · ${event.startsAt.replace('Live · ', '')}` : event.startsAt;
   const probabilities = eventProbabilities(event);
   return `<section class="featured-wrap" aria-label="Featured match">
@@ -971,7 +1126,7 @@ function featuredTemplate() {
         <div class="featured-bet-panel">
           ${[['home', event.home, t('Home win'), probabilities[0]], ['draw', t('Draw'), t('Match result'), probabilities[1]], ['away', event.away, t('Away win'), probabilities[2]]].map(([key, label, detail, probability]) => {
             const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
-            return `<div class="featured-bet-row"><span><b>${escapeHtml(label)}</b><small>${escapeHtml(detail)}</small></span><em>${Number(event.odds[key]).toFixed(2)}x</em><button class="${selected ? 'selected' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}">${Math.round(probability)}%</button></div>`;
+            return `<div class="featured-bet-row"><span><b>${escapeHtml(label)}</b><small>${escapeHtml(detail)}</small></span><em>${closed ? 'Final' : `${Number(event.odds[key]).toFixed(2)}x`}</em><button class="${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}>${closed ? 'Final' : `${Math.round(probability)}%`}</button></div>`;
           }).join('')}
           <small>${escapeHtml(eventStatus)} · ${escapeHtml(event.country)}</small>
         </div>
@@ -999,20 +1154,23 @@ function ticketTemplate() {
         : t('Match result');
   const selectedBadge = activeSelection?.outcome === 'draw' ? 'X' : selectedName.charAt(0);
   const combined = activeSelection ? Number(activeSelection.odds) : 0;
+  const closed = Boolean(contextEvent && eventSettlementState(contextEvent));
+  const flowStep = !activeSelection ? 'select' : !state.user ? 'stake' : state.stake <= 0 ? 'stake' : 'review';
   const quickOdds = contextEvent
     ? `<div class="ticket-live-market"><span>${t('Match result')}</span><div>${['home', 'draw', 'away'].map((outcome) => {
       const selected = activeSelection?.eventId === contextEvent.id && activeSelection?.outcome === outcome;
       const label = outcome === 'home' ? contextEvent.home : outcome === 'away' ? contextEvent.away : t('Draw');
-      return `<button class="${selected ? 'selected' : ''}" type="button" data-select-event="${contextEvent.id}" data-outcome="${outcome}" aria-pressed="${selected}"><small>${escapeHtml(label)}</small><strong>${Number(contextEvent.odds[outcome]).toFixed(2)}x</strong></button>`;
+      return `<button class="${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${contextEvent.id}" data-outcome="${outcome}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}><small>${escapeHtml(label)}</small><strong>${closed ? 'Final' : `${Number(contextEvent.odds[outcome]).toFixed(2)}x`}</strong></button>`;
     }).join('')}</div></div>`
     : '';
-  return `<section class="ticket-card" aria-labelledby="ticket-heading">
+  return `<section class="ticket-card" aria-labelledby="ticket-heading" aria-live="polite">
+    ${betFlowStepper(flowStep)}
     <div class="ticket-market-head">
       <span class="team-badge ${activeSelection?.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selectedBadge)}</span>
       <div><small>${escapeHtml(matchupHome)} vs ${escapeHtml(matchupAway)}</small><h2 id="ticket-heading">${escapeHtml(selectedName)}</h2></div>
       ${activeSelection ? `<button type="button" data-clear-ticket>${t('Clear')}</button>` : ''}
     </div>
-    ${quickOdds}
+    ${closed ? '<div class="bet-slip-closed-alert" role="status"><strong>Market closed</strong><span>This event is final. Open the match to review the result.</span></div>' : quickOdds}
     ${activeSelection
       ? `<div class="ticket-selections">${state.selected.map((selection) => `<div class="ticket-selection"><div><strong>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</strong><span>${t(outcomeLabel(selection.outcome))} · <b>${Number(selection.odds).toFixed(2)}x</b></span></div><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove ${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}">×</button></div>`).join('')}</div>`
       : `<div class="ticket-empty-state"><strong>${t('No selection yet')}</strong><span>${t('Choose an outcome from this market.')}</span></div>`}
@@ -1065,8 +1223,8 @@ function popularSportsTemplate() {
 }
 
 function depositNudgeTemplate(extraClass = '') {
-  const firstDepositComplete = localStorage.getItem('rovva-first-deposit-complete') === 'true';
-  if (firstDepositComplete) return '';
+  const firstDepositComplete = localStorage.getItem('rovva-first-deposit-complete') === 'true' || state.transactions.some((transaction) => transaction.type === 'deposit');
+  if (firstDepositComplete) return `<section class="deposit-nudge trade-nudge ${extraClass}" aria-label="Trade onboarding"><img class="deposit-nudge-mark trade-nudge-mark" src="${tradeCoin}" alt="" aria-hidden="true"><span><small>You’re in!</small><strong>Make your first trade</strong><i></i></span><a href="/sports/live" data-link>Trade</a></section>`;
   return `<section class="deposit-nudge ${extraClass}" aria-label="Deposit onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Almost there</small><strong>Make your first deposit</strong><i></i></span><button type="button" ${state.user ? 'data-demo-deposit' : 'data-auth-open="login"'}>Deposit</button></section>`;
 }
 
@@ -1182,7 +1340,7 @@ function sportsFilterTitle() {
 }
 
 function sportsNavigationTemplate() {
-  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}"><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b></button>`;
+  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}" ${state.sportsFilter === id ? 'aria-current="page"' : ''}><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b></button>`;
   const groupTemplate = (group) => {
     const expanded = state.expandedSports.includes(group.id);
     const groupActive = state.sportsFilter === group.id || group.children?.some(({ id }) => state.sportsFilter === id);
@@ -1203,14 +1361,14 @@ function sportsNavigationTemplate() {
 function sportsPillsTemplate() {
   const pillItems = [sportsFilters[0], ...africaSportsCatalogue];
   return `<div class="sports-filter-bar" aria-label="Quick sports filters">
-    <div class="sports-filter-pills">${pillItems.map(({ id, label, icon }) => `<button class="sports-filter-pill ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}"><span aria-hidden="true">${icon}</span><b>${t(label)}</b></button>`).join('')}</div>
+    <div class="sports-filter-pills" role="tablist">${pillItems.map(({ id, label, icon }) => `<button class="sports-filter-pill ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}" role="tab" aria-selected="${state.sportsFilter === id}" ${state.sportsFilter === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span><b>${t(label)}</b></button>`).join('')}</div>
     <button class="sports-filter-open" type="button" data-sports-filter-open aria-label="Open all sports filters" aria-expanded="${state.sportsFilterPanelOpen}"><i></i><i></i><i></i></button>
   </div>`;
 }
 
 function sportsFilterPanelTemplate() {
   if (!state.sportsFilterPanelOpen) return '';
-  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}"><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b>${state.sportsFilter === id ? '<em aria-hidden="true">✓</em>' : ''}</button>`;
+  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" data-filter-label="${escapeHtml(label)}" aria-pressed="${state.sportsFilter === id}" ${state.sportsFilter === id ? 'aria-current="page"' : ''}><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b>${state.sportsFilter === id ? '<em aria-hidden="true">✓</em>' : ''}</button>`;
   const groupTemplate = (group) => {
     const expanded = state.expandedSports.includes(group.id);
     const groupActive = state.sportsFilter === group.id || group.children?.some(({ id }) => state.sportsFilter === id);
@@ -1242,6 +1400,8 @@ function mobileBetSlipTemplate() {
   const selectionLabel = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : t('Draw');
   const potentialReturn = state.stake * Number(selection.odds);
   const noCash = Boolean(state.user && Number(state.user.balance) <= 0);
+  const closed = Boolean(eventSettlementState(match));
+  const flowStep = !state.user ? 'stake' : state.stake <= 0 ? 'stake' : 'review';
   const outcomeButton = (key) => {
     const label = key === 'home' ? match.home : key === 'away' ? match.away : t('Draw');
     const selected = selection.outcome === key;
@@ -1249,18 +1409,19 @@ function mobileBetSlipTemplate() {
   };
   if (!state.mobileSlipOpen) {
     if (state.mobileSearchOpen) return '';
-    return `<button class="mobile-slip-bar" type="button" data-mobile-slip-open aria-label="Open bet slip with one selection"><span class="team-badge ${selection.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selection.outcome === 'draw' ? 'X' : selectionLabel.charAt(0))}</span><span><small>Bet slip · 1 selection</small><strong>${escapeHtml(selectionLabel)} · ${Number(selection.odds).toFixed(2)}x</strong></span><b>${state.stake > 0 ? currency(potentialReturn) : 'Open'}</b><i aria-hidden="true">⌃</i></button>`;
+    return `<button class="mobile-slip-bar" type="button" data-mobile-slip-open aria-label="Open bet slip with one selection"><span class="team-badge ${selection.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selection.outcome === 'draw' ? 'X' : selectionLabel.charAt(0))}</span><span><small>Bet slip · 1 selection</small><strong>${escapeHtml(selectionLabel)} · ${Number(selection.odds).toFixed(2)}x</strong></span><b>${closed ? 'Final' : state.stake > 0 ? currency(potentialReturn) : 'Open'}</b><i aria-hidden="true">⌃</i></button>`;
   }
   return `<div class="mobile-slip-overlay" data-mobile-slip-overlay>
     <section class="mobile-slip-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-slip-title">
       <header><div><small>${escapeHtml(match.home)} vs ${escapeHtml(match.away)}</small><h2 id="mobile-slip-title">Bet slip</h2></div><button type="button" data-mobile-slip-close aria-label="Close bet slip">×</button></header>
-      <div class="mobile-slip-scroll">
+      <div class="mobile-slip-scroll" aria-live="polite">
+        ${betFlowStepper(flowStep)}
         <section class="mobile-slip-selection"><div><span class="team-badge ${selection.outcome === 'away' ? 'alt' : ''}">${escapeHtml(selection.outcome === 'draw' ? 'X' : selectionLabel.charAt(0))}</span><span><small>Match result</small><strong>${escapeHtml(selectionLabel)}</strong></span><b>${Number(selection.odds).toFixed(2)}x</b></div><button type="button" data-clear-ticket>Remove</button></section>
-        <div class="mobile-slip-outcomes">${outcomeButton('home')}${outcomeButton('draw')}${outcomeButton('away')}</div>
+        ${closed ? '<div class="bet-slip-closed-alert" role="status"><strong>Market closed</strong><span>This event is final. Betting is no longer available.</span></div>' : `<div class="mobile-slip-outcomes">${outcomeButton('home')}${outcomeButton('draw')}${outcomeButton('away')}</div>`}
         <section class="mobile-slip-stake"><div><label for="mobile-stake">Stake</label><span>Available ${state.user ? currency(state.user.balance) : 'after login'}</span></div><div class="mobile-slip-stake-input"><span>ETB</span><input id="mobile-stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" aria-label="Stake in ETB"></div><div class="mobile-slip-quick">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}">+${amount}</button>`).join('')}</div></section>
         <section class="mobile-slip-return"><span><small>Decimal odds</small><strong>${Number(selection.odds).toFixed(2)}x</strong></span><span><small>Potential return</small><strong data-mobile-slip-return>${currency(potentialReturn)}</strong></span></section>
         ${noCash ? `<div class="bet-slip-cash-alert mobile-slip-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}
-        <button class="mobile-slip-review" type="button" ${state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${state.user ? 'Review demo bet' : t('Log in to place bet')}</button>
+        <button class="mobile-slip-review" type="button" ${closed ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${closed ? 'Betting closed' : state.user ? 'Review demo bet' : t('Log in to place bet')}</button>
         <small class="mobile-slip-disclaimer">Simulation only. No real-money wagering is available.</small>
       </div>
     </section>
@@ -1300,13 +1461,16 @@ function sportsTicketTemplate(filteredEvents) {
         ? t('Draw')
         : t('Match result');
   const focusedBadge = focusedSelection?.outcome === 'draw' ? 'X' : (focusedName || focusedEvent?.home || '+').charAt(0);
+  const focusedClosed = Boolean(focusedEvent && eventSettlementState(focusedEvent));
+  const flowStep = !state.selected.length ? 'select' : !state.user ? 'stake' : state.stake <= 0 ? 'stake' : 'review';
   const marketOption = (key) => {
     const selected = state.focusedMarket?.eventId === focusedEvent?.id && state.focusedMarket?.outcome === key;
-    return focusedEvent ? `<button class="sports-slip-odd ${selected ? 'selected' : ''}" type="button" data-select-event="${focusedEvent.id}" data-outcome="${key}" aria-pressed="${selected}"><span>${t(outcomeLabel(key))}</span><strong>${Number(focusedEvent.odds[key]).toFixed(2)}x</strong></button>` : '';
+    return focusedEvent ? `<button class="sports-slip-odd ${selected ? 'selected' : ''} ${focusedClosed ? 'is-closed' : ''}" type="button" data-select-event="${focusedEvent.id}" data-outcome="${key}" aria-pressed="${selected}" ${focusedClosed ? 'disabled aria-disabled="true"' : ''}><span>${t(outcomeLabel(key))}</span><strong>${focusedClosed ? 'Final' : `${Number(focusedEvent.odds[key]).toFixed(2)}x`}</strong></button>` : '';
   };
   return `<aside class="sports-bet-column" aria-label="${t('Demo bet ticket')}">
-    <section class="sports-bet-slip">
-      ${focusedEvent ? `<div class="sports-slip-event"><span class="team-badge ${focusedSelection?.outcome === 'away' ? 'alt' : ''}">${escapeHtml(focusedBadge)}</span><div><small>${escapeHtml(focusedEvent.home)} vs ${escapeHtml(focusedEvent.away)}</small><strong>${escapeHtml(focusedName)}</strong></div></div><div class="sports-slip-odds">${marketOption('home')}${marketOption('draw')}${marketOption('away')}</div>` : `<div class="sports-slip-empty"><span>＋</span><div><strong>${t('No market selected')}</strong><small>${t('Choose a category with available events')}</small></div></div>`}
+    <section class="sports-bet-slip" aria-live="polite">
+      ${betFlowStepper(flowStep)}
+      ${focusedEvent ? `<div class="sports-slip-event"><span class="team-badge ${focusedSelection?.outcome === 'away' ? 'alt' : ''}">${escapeHtml(focusedBadge)}</span><div><small>${escapeHtml(focusedEvent.home)} vs ${escapeHtml(focusedEvent.away)}</small><strong>${escapeHtml(focusedName)}</strong></div></div>${focusedClosed ? '<div class="bet-slip-closed-alert" role="status"><strong>Market closed</strong><span>Final event · open the match to review the result.</span></div>' : `<div class="sports-slip-odds">${marketOption('home')}${marketOption('draw')}${marketOption('away')}</div>`}` : `<div class="sports-slip-empty"><span>＋</span><div><strong>${t('No market selected')}</strong><small>${t('Choose a category with available events')}</small></div></div>`}
       <div class="sports-slip-section">
         <div class="sports-slip-label"><strong>${t('Selections')}</strong><span>${state.selected.length}</span></div>
         ${state.selected.length ? `<div class="sports-slip-selections">${state.selected.map((selection) => `<div><span><b>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</b><small>${t(outcomeLabel(selection.outcome))}</small></span><strong>${Number(selection.odds).toFixed(2)}x</strong><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove selection">×</button></div>`).join('')}</div>` : ''}
@@ -1318,7 +1482,7 @@ function sportsTicketTemplate(filteredEvents) {
       </div>
       <div class="sports-slip-summary"><span><small>${t('Decimal odds')}</small><b>${state.selected.length ? `${combined.toFixed(2)}x` : '—'}</b></span><span><small>${t('Potential return')}</small><strong>${state.selected.length ? currency(state.stake * combined) : 'ETB 0.00'}</strong></span></div>
       ${state.user && noCash && state.selected.length ? `<div class="bet-slip-cash-alert sports-cash-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}
-      <button class="sports-login-to-bet ${state.selected.length ? '' : 'disabled'}" type="button" ${state.user ? 'data-review-bet' : 'data-auth-open="login"'} ${state.selected.length ? '' : 'disabled'}>${state.user ? 'Review demo bet' : t('Log in to place bet')}</button>
+      <button class="sports-login-to-bet ${state.selected.length && !focusedClosed ? '' : 'disabled'}" type="button" ${focusedClosed ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'} ${state.selected.length && !focusedClosed ? '' : 'disabled'}>${focusedClosed ? 'Betting closed' : state.user ? 'Review demo bet' : t('Log in to place bet')}</button>
       <p>${t('Simulation only. No real-money wagering is available.')}</p>
     </section>
   </aside>`;
@@ -1342,7 +1506,7 @@ function sportsTemplate() {
 
 function runSearch(query, { limit } = {}) {
   const q = query.trim().toLowerCase();
-  if (!q) return { matches: [], groups: [], people: [] };
+  if (!q) return { matches: [], groups: [], people: [], sports: [] };
   let matches = events.filter((event) => `${event.home} ${event.away} ${event.league} ${event.country}`.toLowerCase().includes(q));
   let groups = state.groups.filter((group) => `${group.name} ${group.description}`.toLowerCase().includes(q));
   const peopleByHandle = new Map();
@@ -1354,12 +1518,16 @@ function runSearch(query, { limit } = {}) {
     });
   });
   let people = Array.from(peopleByHandle.values());
+  let sports = [...sportsFilters, ...africaSportsCatalogue.flatMap((item) => [item, ...(item.children || [])])]
+    .filter((sport, index, all) => all.findIndex((item) => item.id === sport.id) === index)
+    .filter((sport) => `${sport.label} ${sport.id}`.toLowerCase().includes(q));
   if (limit) {
     matches = matches.slice(0, limit);
     groups = groups.slice(0, limit);
     people = people.slice(0, limit);
+    sports = sports.slice(0, limit);
   }
-  return { matches, groups, people };
+  return { matches, groups, people, sports };
 }
 
 function searchMatchRowTemplate(event) {
@@ -1384,28 +1552,41 @@ function searchPersonRowTemplate(person) {
   </a>`;
 }
 
+function searchSportRowTemplate(sport) {
+  return `<a class="search-result-row search-sport-row" href="/sports?category=${encodeURIComponent(sport.id)}" data-link><span class="search-sport-icon" aria-hidden="true">${sport.icon}</span><div><strong>${escapeHtml(sport.label)}</strong><small>Sports category</small></div></a>`;
+}
+
+function searchQuickSportsTemplate() {
+  const quickSports = [sportsFilters[0], ...africaSportsCatalogue];
+  const topMatches = events.filter((event) => event.status === 'live' || event.status === 'scheduled').slice(0, 6);
+  return `<div class="search-quick-section"><small>Categories</small><div class="search-quick-sports" aria-label="Browse sports">${quickSports.map((sport) => `<a href="/sports?category=${encodeURIComponent(sport.id)}" data-link><span class="${sport.id === 'live' ? 'live-dot' : ''}" aria-hidden="true">${sport.id === 'live' ? '' : sport.icon}</span><b>${escapeHtml(sport.label)}</b></a>`).join('')}</div></div><div class="search-quick-section"><small>Top matches</small><div class="search-quick-matches" aria-label="Top matches">${topMatches.map((event) => `<a href="/event/${escapeHtml(event.id)}" data-link><strong>${escapeHtml(event.home)}</strong><em>vs</em><strong>${escapeHtml(event.away)}</strong><small>${escapeHtml(event.league)}</small></a>`).join('')}</div></div>`;
+}
+
 function searchDropdownTemplate(query) {
   const trimmed = query.trim();
-  if (!trimmed) return '';
-  const { matches, groups, people } = runSearch(trimmed, { limit: 4 });
-  if (!matches.length && !groups.length && !people.length) {
+  if (!trimmed) return searchQuickSportsTemplate();
+  const { matches, groups, people, sports } = runSearch(trimmed, { limit: 4 });
+  if (!matches.length && !groups.length && !people.length && !sports.length) {
     return `<div class="search-dropdown-empty">No results for “${escapeHtml(trimmed)}”</div>`;
   }
   const section = (label, rows) => rows.length ? `<div class="search-dropdown-group"><span>${label}</span>${rows.join('')}</div>` : '';
-  return `${section('Matches', matches.map(searchMatchRowTemplate))}${section('Groups', groups.map(searchGroupRowTemplate))}${section('People', people.map(searchPersonRowTemplate))}<a class="search-dropdown-footer" href="/search?q=${encodeURIComponent(trimmed)}" data-link>See all results for “${escapeHtml(trimmed)}” →</a>`;
+  return `${section('Matches', matches.map(searchMatchRowTemplate))}${section('Sports', sports.map(searchSportRowTemplate))}${section('Groups', groups.map(searchGroupRowTemplate))}${section('People', people.map(searchPersonRowTemplate))}<a class="search-dropdown-footer" href="/search?q=${encodeURIComponent(trimmed)}" data-link>See all results for “${escapeHtml(trimmed)}” →</a>`;
 }
 
 function searchTemplate() {
   const params = new URLSearchParams(window.location.search);
   const query = (params.get('q') || '').trim();
-  const { matches, groups, people } = runSearch(query);
-  const total = matches.length + groups.length + people.length;
-  return `<main id="main-content" class="shell-width simple-page">
-    <div class="page-title"><span>${t('Search results')}</span><h1>${query ? `“${escapeHtml(query)}”` : t('Search matches, teams, leagues')}</h1><p>${total} results from synthetic demo data</p></div>
-    ${total === 0
-      ? `<div class="empty-state"><h2>${t('No matches found')}</h2><p>Try a team, league, group or person's name.</p><a href="/" data-link>${t('Back to home')}</a></div>`
+  const { matches, groups, people, sports } = runSearch(query);
+  const total = matches.length + groups.length + people.length + sports.length;
+  return `<main id="main-content" class="shell-width simple-page search-page">
+    ${query ? `<div class="page-title"><span>${t('Search results')}</span><h1>“${escapeHtml(query)}”</h1><p>${total} results from synthetic demo data</p></div>` : ''}
+    ${!query
+      ? `<section class="mobile-search-page-panel"><form class="mobile-search-page-form" data-search-form role="search"><div class="mobile-search-page-control"><span aria-hidden="true">⌕</span><input name="q" data-search-input aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus /><kbd>/</kbd></div><div class="search-dropdown open">${searchQuickSportsTemplate()}</div></form></section>`
+      : total === 0
+        ? `<div class="empty-state"><h2>${t('No matches found')}</h2><p>Try a team, league, group or person's name.</p><a href="/" data-link>${t('Back to home')}</a></div>`
       : `${matches.length ? `<section class="search-section"><h2>Matches <span>${matches.length}</span></h2><div class="result-grid">${matches.map(eventCardTemplate).join('')}</div></section>` : ''}
          ${groups.length ? `<section class="search-section"><h2>Groups <span>${groups.length}</span></h2><div class="search-result-list">${groups.map(searchGroupRowTemplate).join('')}</div></section>` : ''}
+         ${sports.length ? `<section class="search-section"><h2>Sports <span>${sports.length}</span></h2><div class="search-result-list">${sports.map(searchSportRowTemplate).join('')}</div></section>` : ''}
          ${people.length ? `<section class="search-section"><h2>People <span>${people.length}</span></h2><div class="search-result-list">${people.map(searchPersonRowTemplate).join('')}</div></section>` : ''}`}
   </main>`;
 }
@@ -1480,15 +1661,18 @@ function eventChartTemplate(event) {
 }
 
 function eventMarketTemplate(event) {
+  const settlement = eventSettlementState(event);
   const probabilities = eventProbabilities(event);
   const rows = [
     ['home', event.home, probabilities[0]],
     ['draw', t('Draw'), probabilities[1]],
     ['away', event.away, probabilities[2]],
   ];
-  return `<section class="event-market-board ${event.status === 'live' ? 'is-live' : ''}" aria-label="${t('Match result')}">${rows.map(([key, label, probability]) => {
+  return `<section class="event-market-board ${event.status === 'live' ? 'is-live' : ''} ${settlement ? 'is-settled' : ''}" aria-label="${t('Match result')}">${settlement ? `<header class="settled-market-banner"><strong>${settlement.status === 'void' ? 'Market voided' : 'Final result recorded'}</strong><span>${escapeHtml(settlement.score)} · New bets are closed</span></header>` : ''}${rows.map(([key, label, probability]) => {
     const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
-    return `<div class="event-market-row outcome-${key}"><span class="event-outcome-mark ${key}">${key === 'draw' ? 'X' : escapeHtml(label.charAt(0))}</span><strong>${escapeHtml(label)}</strong><b>${Math.round(probability)}%</b><em>${Number(event.odds[key]).toFixed(2)}x</em><button class="${selected ? 'selected' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}">${escapeHtml(label)} ${Number(event.odds[key]).toFixed(2)}</button></div>`;
+    const isWinner = settlement?.outcome === key;
+    const settledLabel = settlement?.status === 'void' ? 'Void' : isWinner ? '✓ Winner' : settlement ? 'Closed' : `${escapeHtml(label)} ${Number(event.odds[key]).toFixed(2)}`;
+    return `<div class="event-market-row outcome-${key} ${isWinner ? 'is-winner' : ''}"><span class="event-outcome-mark ${key}">${key === 'draw' ? 'X' : escapeHtml(label.charAt(0))}</span><strong>${escapeHtml(label)}</strong><b>${Math.round(probability)}%</b><em>${Number(event.odds[key]).toFixed(2)}x</em><button class="${selected ? 'selected' : ''} ${settlement ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${settlement ? 'disabled aria-disabled="true"' : ''}>${settledLabel}</button></div>`;
   }).join('')}</section>`;
 }
 
@@ -1533,18 +1717,19 @@ function moreMarketsTemplate(event) {
 function eventTemplate(id) {
   const event = eventById(id);
   if (!event) return notFoundTemplate();
+  const settlement = eventSettlementState(event);
   const scoreParts = event.score?.split('–') || [];
   return `<main id="main-content" class="shell-width event-page"><div class="event-layout"><section class="event-detail">
-    <section class="event-hero ${event.status === 'live' ? 'is-live' : 'is-scheduled'}">
+    <section class="event-hero ${settlement ? 'is-final' : event.status === 'live' ? 'is-live' : 'is-scheduled'}">
       <div class="event-hero-top">
         <div class="event-breadcrumb"><a class="back-link" href="/sports/football" data-link><i aria-hidden="true">←</i><b>${t('Football')}</b></a><span>· ${escapeHtml(event.country)} · ${escapeHtml(event.league)}</span></div>
         <div class="event-share-actions">
-          <button type="button" data-copy-event aria-label="Copy event link" title="Copy event link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></button>
           <button type="button" data-share-event data-share-title="${escapeHtml(`${event.home} vs ${event.away}`)}" aria-label="Share event" title="Share event"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+          <button type="button" data-copy-event aria-label="Copy event link" title="Copy event link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></button>
         </div>
       </div>
       <h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1>
-      ${event.status === 'live' ? `<div class="live-scoreboard">
+      ${settlement ? `<div class="final-scoreboard"><div class="final-status"><i></i>${settlement.status === 'void' ? 'Market voided' : 'Final'}</div><strong>${escapeHtml(settlement.score)}</strong><p>${escapeHtml(settlement.label)}${settlement.status === 'void' ? ' · Stake handling follows the void rule' : ' · Betting is closed'}</p></div>` : event.status === 'live' ? `<div class="live-scoreboard">
         <div class="live-score-status"><i></i>${t('Live')} · ${escapeHtml(event.startsAt.replace('Live · ', ''))}</div>
         <div class="live-score-row"><span class="live-team-mark">${escapeHtml(event.home.charAt(0))}</span><strong>${escapeHtml(event.home)}</strong><b>${escapeHtml(scoreParts[0] || '0')}</b></div>
         <div class="live-score-row"><span class="live-team-mark away">${escapeHtml(event.away.charAt(0))}</span><strong>${escapeHtml(event.away)}</strong><b>${escapeHtml(scoreParts[1] || '0')}</b></div>
@@ -1667,7 +1852,14 @@ function protectedAccountTemplate(type) {
       </section>
     </main>`;
   }
-  return `<main id="main-content" class="shell-width simple-page account-page"><section class="account-page-head"><span>Demo account</span><h1>Profile</h1><p>Your local simulation identity and sign-in method.</p></section><section class="profile-card"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><h2>${escapeHtml(state.user.name)}</h2><p>Signed in with ${escapeHtml(state.user.provider)}${state.user.identity ? ` · ${escapeHtml(state.user.identity)}` : ''}</p><small>Fake-money account · No KYC connected</small></div></section></main>`;
+  const analytics = profileAnalytics();
+  const recentBets = [...state.bets].sort((a, b) => new Date(b.acceptedAt || b.settledAt || 0) - new Date(a.acceptedAt || a.settledAt || 0)).slice(0, 4);
+  const joinedGroups = state.groups.filter((group) => group.joined);
+  return `<main id="main-content" class="shell-width simple-page account-page profile-dashboard-page">
+    <section class="profile-hero"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><small>DEMO ACCOUNT</small><h1>${escapeHtml(state.user.name)}</h1><p>${state.user.identity ? escapeHtml(state.user.identity) : '@demo-player'} · Signed in with ${escapeHtml(state.user.provider)}</p><em>Simulation only · no KYC or real funds connected</em></div><button type="button" data-profile-edit>Edit profile</button></section>
+    <section class="profile-stat-grid" aria-label="Account overview"><a href="/wallet" data-link><small>Available balance</small><strong>${currency(state.user.balance)}</strong><span>Open wallet →</span></a><a href="/my-bets" data-link><small>Net profit / loss</small><strong class="${analytics.net >= 0 ? 'positive' : 'negative'}">${analytics.net >= 0 ? '+' : '−'}${currency(Math.abs(analytics.net))}</strong><span>Settled activity →</span></a><a href="/my-bets" data-link><small>Total staked</small><strong>${currency(analytics.totalStake)}</strong><span>${state.bets.length} demo bets →</span></a><a href="/my-bets" data-link><small>Open bets</small><strong>${analytics.active.length}</strong><span>${currency(demoOpenBetsValue())} at stake →</span></a></section>
+    <section class="profile-dashboard-grid"><div>${profileChartTemplate(analytics)}<section class="profile-activity panel-card"><header><div><span>RECENT ACTIVITY</span><h2>Account activity</h2></div><a href="/my-bets" data-link>View all bets →</a></header>${recentBets.length ? `<div>${recentBets.map((bet) => `<a href="/event/${escapeHtml(bet.eventId)}" data-link><span class="${bet.status === 'won' ? 'positive' : bet.status === 'lost' ? 'negative' : ''}">${bet.status === 'won' ? '✓' : bet.status === 'lost' ? '×' : '●'}</span><div><strong>${escapeHtml(bet.selectionLabel)}</strong><small>${escapeHtml(bet.home)} vs ${escapeHtml(bet.away)} · ${betStatusLabel(bet.status)}</small></div><b>${currency(bet.stake)}</b></a>`).join('')}</div>` : '<p class="profile-empty">Your accepted demo bets and settlements will appear here.</p>'}</section></div><aside class="profile-side-stack"><section class="profile-insights panel-card"><span>PERFORMANCE</span><h2>Your record</h2><dl><div><dt>Win rate</dt><dd>${analytics.winRate}%</dd></div><div><dt>Average odds</dt><dd>${analytics.averageOdds ? `${analytics.averageOdds.toFixed(2)}x` : '—'}</dd></div><div><dt>Winning bets</dt><dd>${analytics.wins}</dd></div><div><dt>Settled bets</dt><dd>${analytics.settled.length}</dd></div></dl></section><section class="profile-social panel-card"><header><div><span>SQUAD</span><h2>Your groups</h2></div><a href="/social" data-link>Manage →</a></header><strong>${joinedGroups.length} groups joined</strong><p>${joinedGroups.slice(0, 3).map((group) => escapeHtml(group.name)).join(' · ') || 'Join a group to follow picks and conversations.'}</p></section><section class="profile-controls panel-card"><span>ACCOUNT CONTROLS</span><a href="/wallet" data-link>Wallet and transactions <i>›</i></a><a href="/my-bets" data-link>My Bets <i>›</i></a><button type="button" data-demo-deposit>Add demo funds <i>›</i></button><button type="button" data-reset-demo>Reset local demo data <i>›</i></button><button type="button" data-demo-logout>Sign out <i>›</i></button></section></aside></section>
+  </main>`;
 }
 
 function selectionLabelFor(selection) {
@@ -1720,6 +1912,154 @@ function groupShareTemplate(group) {
   </div>`;
 }
 
+function shareComposerTemplate() {
+  const draft = state.shareComposer;
+  if (!draft) return '';
+  const event = eventById(draft.eventId);
+  if (!event) return '';
+  const bet = draft.betId ? state.bets.find((item) => item.id === draft.betId) : null;
+  const outcome = draft.outcome || bet?.outcome || state.selected.find((selection) => selection.eventId === event.id)?.outcome || 'home';
+  const selectionLabel = outcome === 'home' ? event.home : outcome === 'away' ? event.away : 'Draw';
+  const currentOdds = Number(event.odds?.[outcome] || bet?.odds || 0);
+  const sharedOdds = Number(bet?.odds || currentOdds);
+  const settlement = eventSettlementState(event);
+  const groups = state.groups.filter((group) => group.joined);
+  return `<div class="share-composer-overlay" data-share-composer-overlay><section class="share-composer-modal" role="dialog" aria-modal="true" aria-labelledby="share-composer-title"><header><div><span>SHARE</span><h2 id="share-composer-title">Share this ${event.status === 'live' ? 'live ' : ''}match</h2><p>Send the match context to a group conversation.</p></div><button type="button" data-share-composer-close aria-label="Close share composer">×</button></header><form data-share-form><div class="share-match-preview"><div class="share-match-preview-head"><span>${event.status === 'live' ? '<i></i> Live' : escapeHtml(event.league)}</span><small>${escapeHtml(event.startsAt)}</small></div><strong>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</strong><div class="share-outcome-picker">${['home', 'draw', 'away'].map((key) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : 'Draw'; const active = key === outcome; return `<button type="button" class="${active ? 'active' : ''}" data-share-outcome="${key}">${escapeHtml(label)} <b>${Number(event.odds?.[key] || 0).toFixed(2)}x</b></button>`; }).join('')}</div><small class="share-current-odds">Current odds · ${Number(currentOdds).toFixed(2)}x${bet && Number(sharedOdds) !== Number(currentOdds) ? ` · Shared at ${Number(sharedOdds).toFixed(2)}x` : ''}</small>${settlement ? `<small class="share-settlement-state">${escapeHtml(settlement.status === 'void' ? 'Market voided' : `Final · ${settlement.label}`)}</small>` : ''}</div><input type="hidden" name="eventId" value="${escapeHtml(event.id)}" /><input type="hidden" name="outcome" data-share-outcome-value value="${escapeHtml(outcome)}" /><label>Message<textarea name="message" maxlength="240" placeholder="Add context for your group…"></textarea></label><label>Confidence<select name="confidence"><option>Medium confidence</option><option>High confidence</option><option>Low confidence</option></select></label><label>Send to<select name="groupId" ${groups.length ? '' : 'disabled'}>${groups.length ? groups.map((group) => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('') : '<option>No joined groups</option>'}</select></label><div class="share-options"><label><input type="checkbox" name="showStake" /> Show stake</label><span>${bet ? `Bet status · ${escapeHtml(betStatusLabel(bet.status))}` : 'Stake stays hidden by default'}</span></div>${bet ? `<input type="hidden" name="betId" value="${escapeHtml(bet.id)}" /><input type="hidden" name="stake" value="${escapeHtml(bet.stake)}" />` : ''}<button type="submit" class="social-primary-button" ${groups.length ? '' : 'disabled'}>Share</button></form></section></div>`;
+}
+
+function groupInviteOverlayTemplate() {
+  if (!state.groupInviteOpen) return '';
+  const group = groupById(state.groupInviteOpen);
+  if (!group || !canManageGroup(group)) return '';
+  const candidates = inviteCandidatesFor(group);
+  const pending = groupInvitesFor(group.id).filter((invite) => invite.status === 'pending');
+  const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+  return `<div class="group-invite-overlay" data-group-invite-overlay>
+    <section class="group-invite-modal" role="dialog" aria-modal="true" aria-labelledby="group-invite-title">
+      <header><div><span>INVITE PLAYERS</span><h2 id="group-invite-title">Add people to ${escapeHtml(group.name)}</h2><p>Invited players must accept before they appear in the member list.</p></div><button type="button" data-group-invite-close aria-label="Close invite players">×</button></header>
+      <form data-invite-form data-group-id="${escapeHtml(group.id)}">
+        <label class="group-search-label">Search members<input type="search" data-group-invite-search placeholder="Search by name or handle" autocomplete="off" /></label>
+        <div class="invite-candidate-list">
+          ${candidates.length ? candidates.map((member) => `<label class="invite-candidate" data-invite-candidate><input type="checkbox" name="memberIds" value="${escapeHtml(member.id)}" /><span class="avatar-sm ${avatarGradientClass(member.id)}">${escapeHtml(member.name.charAt(0))}</span><span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.handle)}</small></span></label>`).join('') : '<p class="social-empty">Everyone available in this demo is already a member or has a pending invite.</p>'}
+        </div>
+        <div class="invite-share-box"><div><strong>Share invite link</strong><small>${escapeHtml(group.code)} · ${group.visibility === 'private' ? 'Private group' : 'Anyone with the link can join'}</small></div><button type="button" data-copy-text="${escapeHtml(url)}" data-copy-message="Invite link copied.">Copy link</button></div>
+        <button type="submit" class="social-primary-button" ${candidates.length ? '' : 'disabled'}>Send invitations</button>
+      </form>
+      <section class="pending-invites"><div class="section-head compact"><div><span>INVITATIONS</span><h3>Pending</h3></div><strong>${pending.length}</strong></div>${pending.length ? pending.map((invite) => `<div class="pending-invite-row"><span class="avatar-sm ${avatarGradientClass(invite.memberId)}">${escapeHtml(invite.name.charAt(0))}</span><div><strong>${escapeHtml(invite.name)}</strong><small>${escapeHtml(invite.handle)} · Pending</small></div><button type="button" class="invite-accept-button" data-accept-invite="${escapeHtml(invite.id)}">Accept demo</button><button type="button" data-cancel-invite="${escapeHtml(invite.id)}">Cancel</button></div>`).join('') : '<p class="social-empty">No pending invitations.</p>'}</section>
+    </section>
+  </div>`;
+}
+
+function manageGroupTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  if (!canManageGroup(group)) return `<main id="main-content" class="shell-width simple-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="permission-card"><span>GROUP MANAGEMENT</span><h1>Owner access required</h1><p>Only the group owner or an assigned admin can manage this group.</p></section></main>`;
+  const pending = groupInvitesFor(group.id).filter((invite) => invite.status === 'pending');
+  const admins = group.adminIds || [];
+  return `<main id="main-content" class="shell-width simple-page group-management-page">
+    <a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a>
+    <header class="management-page-head"><div><span>GROUP MANAGEMENT</span><h1>Manage ${escapeHtml(group.name)}</h1><p>Control access, group identity and member roles from one place.</p></div><button type="button" class="social-primary-button" data-open-group-invite="${escapeHtml(group.id)}">Invite players</button></header>
+    <section class="management-grid">
+      <form class="management-card" data-manage-group-form data-group-id="${escapeHtml(group.id)}"><div class="section-head compact"><div><span>SETTINGS</span><h2>Group details</h2></div></div><label>Group name<input name="name" maxlength="30" value="${escapeHtml(group.name)}" required /></label><label>Description<input name="description" maxlength="90" value="${escapeHtml(group.description)}" /></label><fieldset class="group-visibility-choice"><label><input type="radio" name="visibility" value="public" ${group.visibility === 'public' ? 'checked' : ''} /><span><b>Public</b><small>Anyone can find and join it</small></span></label><label><input type="radio" name="visibility" value="private" ${group.visibility === 'private' ? 'checked' : ''} /><span><b>Private</b><small>Invite link or code only</small></span></label></fieldset><button type="submit" class="social-primary-button">Save changes</button></form>
+      <section class="management-card"><div class="section-head compact"><div><span>ACCESS</span><h2>Invite access</h2></div></div><div class="management-code"><span>Current invite code</span><strong>${escapeHtml(group.code)}</strong><button type="button" data-rotate-group-code="${escapeHtml(group.id)}">Rotate code</button></div><p class="management-note">Rotating the code invalidates the old code for future joins. Existing members stay in the group.</p><button type="button" class="social-secondary-button" data-open-group-invite="${escapeHtml(group.id)}">Review invitations</button></section>
+    </section>
+    <section class="management-card member-management-card"><div class="section-head compact"><div><span>PEOPLE</span><h2>Members</h2></div><strong>${group.members.length}</strong></div><div class="managed-member-list">${group.members.map((member) => { const isAdmin = admins.includes(member.id) || member.id === (group.ownerId || 'you'); return `<div class="managed-member-row"><span class="avatar-sm ${avatarGradientClass(member.id)}">${escapeHtml(member.name.charAt(0))}</span><div><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.handle)} · ${isAdmin ? (member.id === (group.ownerId || 'you') ? 'Owner' : 'Admin') : 'Member'}</small></div><span class="${member.pnl >= 0 ? 'positive' : 'negative'}">${member.pnl === 0 ? '—' : `${member.pnl > 0 ? '+' : '−'}${currency(Math.abs(member.pnl))}`}</span>${member.id !== (group.ownerId || 'you') ? `<button type="button" class="member-role-button" data-toggle-group-admin="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">${isAdmin ? 'Remove admin' : 'Make admin'}</button><button type="button" class="danger-text-button" data-remove-group-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">Remove</button>` : '<span class="owner-lock">Owner</span>'}</div>`; }).join('')}</div></section>
+    <section class="management-card"><div class="section-head compact"><div><span>INVITATIONS</span><h2>Pending invitations</h2></div><strong>${pending.length}</strong></div>${pending.length ? pending.map((invite) => `<div class="pending-invite-row"><span class="avatar-sm ${avatarGradientClass(invite.memberId)}">${escapeHtml(invite.name.charAt(0))}</span><div><strong>${escapeHtml(invite.name)}</strong><small>${escapeHtml(invite.handle)} · Pending</small></div><button type="button" class="invite-accept-button" data-accept-invite="${escapeHtml(invite.id)}">Accept demo</button><button type="button" data-cancel-invite="${escapeHtml(invite.id)}">Cancel</button></div>`).join('') : '<p class="management-note">No pending invitations. Invite players from the group header when you are ready.</p>'}</section>
+  </main>`;
+}
+
+function squadSettingsIcon(type) {
+  const icons = {
+    nicknames: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.3-4.6 5.5-4.6 1.4 0 2.6.4 3.6 1.1"/><path d="m14 16 6-6m-3.5 0H20v3.5"/></svg>',
+    mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 3V7l-4 3H5Z"/><path d="m17 9 4 6m0-6-4 6"/></svg>',
+    invite: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.3-4.6 5.5-4.6s4.9 1.6 5.5 4.6M18 11v7m-3.5-3.5h7"/></svg>',
+    members: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3.5 19c.6-3 2.3-4.6 5.5-4.6s4.9 1.6 5.5 4.6M15 15.2c2.8.1 4.6 1.3 5.2 3.8"/></svg>',
+    positions: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 3-3 3 3-3 3-3-3Zm4 8 3-3 3 3-3 3-3-3Z"/><path d="m5 19 14-14"/></svg>',
+    privacy: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3 21 21M10.6 5.3A10.9 10.9 0 0 1 12 5c5 0 8.2 4.9 8.8 6-.3.6-1.5 2.4-3.5 3.8M6.2 6.2C4.2 7.7 2.8 10 2.3 11c.6 1.1 3.8 6 9.7 6 1 0 1.9-.2 2.7-.5"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    leave: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 8l5 4-5 4M8 12h11"/></svg>',
+    delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 4h4l1 3H9l1-3ZM7 7l1 13h8l1-13M10 10v6m4-6v6"/></svg>',
+  };
+  return icons[type] || icons.privacy;
+}
+
+function squadSettingsTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  const owner = group.members?.find((member) => member.id === (group.ownerId || 'you')) || group.members?.[0] || { name: group.name };
+  const isOwner = isGroupOwner(group);
+  const sharing = group.positionSharing === 'manual' ? 'manual' : 'all';
+  return squadWorkspaceTemplate(group, `<div class="squad-settings-top"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><button type="button" data-squad-settings-share="${escapeHtml(group.id)}" aria-label="Share squad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button></div><section class="squad-settings-identity"><div class="squad-settings-avatar ${groupPersonAvatarGradientClass(group, group.name)}">${escapeHtml(group.name.charAt(0))}</div><div class="squad-settings-name-row"><h1>${escapeHtml(group.name).toUpperCase()}</h1><button type="button" class="squad-settings-edit-name" data-edit-squad-name="${escapeHtml(group.id)}" aria-label="Edit squad name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.7 3.7 3.7-.7L18.5 8a2.1 2.1 0 0 0-3-3L4 16.5ZM14.5 6.5l3 3"/></svg></button></div></section><div class="squad-settings-quick"><button type="button" data-squad-settings-action="nicknames"><span>${squadSettingsIcon('nicknames')}</span><b>Nicknames</b></button><button type="button" data-squad-settings-action="mute"><span>${squadSettingsIcon('mute')}</span><b>Mute Chat</b></button></div><section class="squad-settings-section"><h2>Members</h2><div class="squad-settings-card"><button type="button" data-open-group-invite-sheet="${escapeHtml(group.id)}"><span>${squadSettingsIcon('invite')}</span><strong>Invite new members</strong><i>›</i></button><button type="button" data-open-squad-members="${escapeHtml(group.id)}"><span>${squadSettingsIcon('members')}</span><strong>Squad members</strong><em>${group.members?.length || 0}</em><i>›</i></button></div></section><section class="squad-settings-section"><h2>Privacy</h2><div class="squad-settings-card"><button type="button" data-open-position-sharing-picker="${escapeHtml(group.id)}"><span>${squadSettingsIcon('positions')}</span><strong>Position sharing</strong><em>${sharing === 'all' ? 'All positions' : 'Manual'}</em><i>›</i></button></div><p class="squad-settings-help">All positions shows every active trade to squad members automatically. Manual shows only positions you explicitly share in chat.</p></section><section class="squad-settings-section"><h2>System</h2><div class="squad-settings-card"><button type="button" data-toggle-group-visibility="${escapeHtml(group.id)}"><span>${squadSettingsIcon('privacy')}</span><strong>Visibility &amp; Permissions</strong><em>${group.visibility === 'public' ? 'Public' : 'Private'}</em><i>›</i></button>${group.joined && !isOwner ? `<button type="button" data-leave-group="${escapeHtml(group.id)}" class="danger"><span>${squadSettingsIcon('leave')}</span><strong>Leave squad</strong><i>›</i></button>` : ''}${isOwner ? `<button type="button" data-delete-squad="${escapeHtml(group.id)}" class="danger"><span>${squadSettingsIcon('delete')}</span><strong>Delete squad</strong><i>›</i></button>` : ''}</div></section><p class="squad-settings-created">Created ${escapeHtml(owner.name)} · Sep 27, 2026</p>`, 'squad-settings-page');
+}
+
+function squadNameEditorTemplate() {
+  if (!state.squadNameEditorOpen) return '';
+  const group = groupById(state.squadNameEditorOpen);
+  if (!group || !isGroupOwner(group)) return '';
+  return `<div class="squad-name-editor-overlay" data-squad-name-editor-overlay><section class="squad-name-editor" role="dialog" aria-modal="true" aria-labelledby="squad-name-editor-title"><header><div><span>SQUAD IDENTITY</span><h2 id="squad-name-editor-title">Change squad name</h2></div><button type="button" data-close-squad-name-editor aria-label="Close name editor">×</button></header><form data-squad-name-form data-group-id="${escapeHtml(group.id)}"><label>Squad name<input name="name" maxlength="40" value="${escapeHtml(group.name)}" required autofocus /></label><div><button type="button" data-close-squad-name-editor>Cancel</button><button type="submit" class="social-primary-button">Save name</button></div></form></section></div>`;
+}
+
+function squadMembersTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  const members = group.members || [];
+  const admins = members.filter((member) => isGroupAdmin(group, member.id));
+  const visibleMembers = state.squadMembersTab === 'admins' ? admins : members;
+  const canManage = canManageGroup(group);
+  return squadWorkspaceTemplate(group, `<a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}/settings" data-link>← Back to squad settings</a><header class="squad-members-header"><h1>Squad members</h1>${canManage ? `<button type="button" class="squad-members-invite" data-open-group-invite-sheet="${escapeHtml(group.id)}">+ Invite</button>` : ''}</header><nav class="squad-members-tabs" role="tablist" aria-label="Squad member filters"><button type="button" role="tab" aria-selected="${state.squadMembersTab === 'all'}" class="${state.squadMembersTab === 'all' ? 'active' : ''}" data-squad-members-tab="all">All ${members.length}</button><button type="button" role="tab" aria-selected="${state.squadMembersTab === 'admins'}" class="${state.squadMembersTab === 'admins' ? 'active' : ''}" data-squad-members-tab="admins">Admins ${admins.length}</button></nav><section class="squad-members-list" aria-label="Active squad members">${visibleMembers.length ? visibleMembers.map((member) => { const admin = isGroupAdmin(group, member.id); return `<a class="squad-member-list-row" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(member.id)}" data-link><span class="squad-member-list-avatar ${groupPersonAvatarGradientClass(group, member.name)}">${escapeHtml(member.name.charAt(0))}</span><span class="squad-member-list-info"><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.handle || '@rovva-user')}</small></span><span class="squad-member-list-role">${admin ? 'Admin' : 'Member'}</span><i aria-hidden="true">›</i></a>`; }).join('') : '<p class="squad-members-empty">No members in this view.</p>'}</section>`, 'squad-members-page');
+}
+
+function positionSharingPickerTemplate() {
+  if (!state.positionSharingPickerOpen) return '';
+  const group = groupById(state.positionSharingPickerOpen);
+  if (!group) return '';
+  const sharing = group.positionSharing === 'manual' ? 'manual' : 'all';
+  return `<div class="position-sharing-overlay" data-position-sharing-overlay><section class="position-sharing-picker" role="dialog" aria-modal="true" aria-labelledby="position-sharing-title"><h2 id="position-sharing-title">Position sharing</h2><button type="button" class="position-sharing-option ${sharing === 'all' ? 'active' : ''}" data-position-sharing-option="all" data-group-id="${escapeHtml(group.id)}"><span>All positions</span>${sharing === 'all' ? '<b>✓</b>' : ''}</button><button type="button" class="position-sharing-option ${sharing === 'manual' ? 'active' : ''}" data-position-sharing-option="manual" data-group-id="${escapeHtml(group.id)}"><span>Manual</span>${sharing === 'manual' ? '<b>✓</b>' : ''}</button></section></div>`;
+}
+
+function campaignStatusLabel(status) {
+  return ({ draft: 'Draft', active: 'Active', paused: 'Paused', ended: 'Completed' }[status] || 'Draft');
+}
+
+function campaignLeaderboardFor(group, campaign) {
+  const eligible = new Set(campaign.participants?.length ? campaign.participants : (group.members || []).map((member) => member.id));
+  return (group.members || []).filter((member) => eligible.has(member.id)).map((member) => {
+    const seed = String(`${campaign.id}-${member.id}`).split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
+    const stake = 250 + (seed % 650);
+    const profit = Math.round((Number(member.pnl || 0) + ((seed % 41) - 20) * 2.15) * 100) / 100;
+    const profile = memberProfileFor(group, member);
+    const roi = Math.round((profit / stake) * 1000) / 10;
+    const winRate = Math.max(0, Math.min(100, profile.winRate + (seed % 9) - 4));
+    const points = Math.max(0, Math.round(winRate * .7 + profit / 20));
+    return { member, profit, roi, winRate, points };
+  }).sort((a, b) => {
+    const metric = campaign.metric === 'roi' ? 'roi' : campaign.metric === 'winRate' ? 'winRate' : campaign.metric === 'points' ? 'points' : 'profit';
+    return b[metric] - a[metric];
+  });
+}
+
+function campaignLeaderboardTemplate(group, campaign) {
+  const rows = campaignLeaderboardFor(group, campaign);
+  if (!rows.length) return '';
+  return `<details class="campaign-leaderboard-details" ${campaign.status === 'active' || campaign.status === 'ended' ? 'open' : ''}><summary>View leaderboard <span>${rows.length} players</span></summary><div class="campaign-leaderboard"><div class="campaign-leaderboard-head"><span>#</span><span>Member</span><span>Profit</span><span>ROI</span><span>Win rate</span></div>${rows.map((row, index) => `<div class="campaign-leaderboard-row"><strong>${index + 1}</strong><div><span class="avatar-sm ${avatarGradientClass(row.member.id)}">${escapeHtml(row.member.name.charAt(0))}</span><span><b>${escapeHtml(row.member.name)}</b><small>${escapeHtml(row.member.handle)}</small></span></div><strong class="${row.profit >= 0 ? 'positive' : 'negative'}">${row.profit >= 0 ? '+' : '−'}${currency(Math.abs(row.profit))}</strong><strong class="${row.roi >= 0 ? 'positive' : 'negative'}">${row.roi >= 0 ? '+' : '−'}${Math.abs(row.roi).toFixed(1)}%</strong><strong>${row.winRate}%</strong></div>`).join('')}</div><p class="campaign-leaderboard-note">Synthetic campaign metrics calculated from demo member records.</p></details>`;
+}
+
+function manageCampaignTemplate(groupId) {
+  const group = groupById(groupId);
+  if (!group) return notFoundTemplate();
+  if (!canManageGroup(group)) return `<main id="main-content" class="shell-width simple-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="permission-card"><span>CAMPAIGN MANAGEMENT</span><h1>Owner access required</h1><p>Only the group owner or an assigned admin can manage campaigns.</p></section></main>`;
+  const campaigns = campaignsForGroup(group.id);
+  const members = group.members || [];
+  return `<main id="main-content" class="shell-width simple-page campaign-management-page">
+    <a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a>
+    <header class="management-page-head"><div><span>GROUP CAMPAIGNS</span><h1>Manage campaigns</h1><p>Create time-boxed group challenges and compare results using transparent demo records.</p></div><span class="demo-only-badge">Synthetic demo data</span></header>
+    <section class="management-grid campaign-management-grid">
+      <form class="management-card campaign-form" data-campaign-form data-group-id="${escapeHtml(group.id)}"><div class="section-head compact"><div><span>NEW CAMPAIGN</span><h2>Create a challenge</h2></div></div><label>Campaign name<input name="name" maxlength="40" placeholder="e.g. Weekend EPL challenge" required /></label><label>Description<textarea name="description" maxlength="140" placeholder="What are members competing on?"></textarea></label><div class="form-two-column"><label>Starts<input type="date" name="startDate" value="2026-09-27" required /></label><label>Ends<input type="date" name="endDate" value="2026-10-04" required /></label></div><label>Ranking method<select name="metric"><option value="profit">Highest demo profit</option><option value="roi">Best demo ROI</option><option value="winRate">Highest win rate</option><option value="points">Most points</option></select></label><fieldset class="campaign-participants"><legend>Eligible members</legend>${members.map((member) => `<label><input type="checkbox" name="participants" value="${escapeHtml(member.id)}" checked /><span>${escapeHtml(member.name)}</span></label>`).join('')}</fieldset><button type="submit" class="social-primary-button">Create campaign</button></form>
+      <section class="management-card campaign-list-card"><div class="section-head compact"><div><span>CAMPAIGNS</span><h2>Group challenges</h2></div><strong>${campaigns.length}</strong></div>${campaigns.length ? campaigns.map((campaign) => `<article class="campaign-row"><div class="campaign-row-head"><div><strong>${escapeHtml(campaign.name)}</strong><small>${escapeHtml(campaign.startDate)} → ${escapeHtml(campaign.endDate)} · ${escapeHtml(campaign.metricLabel || campaign.metric)}</small></div><span class="campaign-status ${escapeHtml(campaign.status)}">${campaignStatusLabel(campaign.status)}</span></div><p>${escapeHtml(campaign.description || 'No campaign description.')}</p><div class="campaign-row-meta"><span>${(campaign.participants || []).length} eligible members</span><div>${campaign.status === 'draft' ? `<button type="button" data-campaign-action="activate" data-campaign-id="${escapeHtml(campaign.id)}">Start</button>` : ''}${campaign.status === 'active' ? `<button type="button" data-campaign-action="pause" data-campaign-id="${escapeHtml(campaign.id)}">Pause</button><button type="button" data-campaign-action="end" data-campaign-id="${escapeHtml(campaign.id)}">End</button>` : ''}${campaign.status === 'paused' ? `<button type="button" data-campaign-action="activate" data-campaign-id="${escapeHtml(campaign.id)}">Resume</button>` : ''}</div></div>${campaignLeaderboardTemplate(group, campaign)}</article>`).join('') : '<div class="campaign-empty"><strong>No campaigns yet</strong><p>Create a challenge for this group, then start it when the rules and eligible members are ready.</p></div>'}</section>
+    </section>
+    <section class="management-card campaign-rules-note"><span>DESIGN RULE</span><h2>Keep the record auditable.</h2><p>Every campaign stores its dates, ranking method, eligible members and status. This is synthetic demo data; no real-money prize or wagering pool is created.</p></section>
+  </main>`;
+}
+
 function groupPostTemplate(post) {
   const label = selectionLabelFor(post.selection);
   return `<article class="group-post-card">
@@ -1742,24 +2082,22 @@ function groupPostTemplate(post) {
 
 function groupChatTemplate(group, messages) {
   const canChat = group.joined;
-  const latest = messages.at(-1);
-  const readAt = state.chatReadAt[group.id];
-  const unread = messages.filter((message) => message.user !== (state.user?.name || 'You') && (!readAt || new Date(message.createdAt) > new Date(readAt))).length;
-  return `<section class="group-chat" aria-labelledby="group-chat-title">
-    <header class="section-head compact group-chat-head"><div><span>Group conversation</span><h2 id="group-chat-title">Chat ${unread ? `<b class="chat-unread-badge">${unread} new</b>` : ''}</h2></div><div class="group-chat-head-actions"><small><i></i>${group.memberCount} members</small>${unread ? `<button type="button" data-mark-chat-read="${escapeHtml(group.id)}">Mark read</button>` : ''}${latest ? `<button type="button" data-chat-latest="${escapeHtml(group.id)}">Latest ↓</button>` : ''}</div></header>
+  return `<section class="group-chat" aria-label="Group chat">
     <div class="group-chat-messages" aria-live="polite">
       ${messages.length ? messages.map((message) => {
         const reactions = message.reactions || { fire: 0, agree: 0 };
         const author = `<a class="chat-author" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(message.user)}" data-link>${escapeHtml(message.user)}</a>`;
-        const content = message.kind === 'pick'
-          ? `<div class="group-chat-pick-card"><small>Shared pick · ${escapeHtml(message.confidence || 'Medium confidence')}</small><strong>${escapeHtml(message.pick?.selection ? selectionLabelFor(message.pick.selection) : message.message)}</strong><span>${escapeHtml(message.pick?.selection?.home || '')} vs ${escapeHtml(message.pick?.selection?.away || '')} · ${Number(message.pick?.selection?.odds || 0).toFixed(2)}x</span>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">Review pick</button></div>`
+        const content = message.kind === 'position' && message.pick?.position
+          ? squadPositionCardTemplate(message.pick.position, { chat: true })
+          : message.kind === 'pick'
+          ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · <b>${latestOdds.toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>was ${originalOdds.toFixed(2)}x</em>` : ''}</span>${message.pick?.showStake && message.pick?.stake ? `<small class="shared-stake">Stake · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : 'Add to bet slip'}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
         return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
-      }).join('') : '<p class="group-chat-empty">No messages yet. Start the conversation around the next match.</p>'}
+      }).join('') : ''}
     </div>
     <div class="group-chat-typing ${state.chatTypingGroupId === group.id ? 'visible' : ''}" data-chat-typing>Someone is typing…</div>
     ${canChat
-      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="Write a message to the group" aria-label="Write a message to the group" required /><select name="confidence" aria-label="Pick confidence"><option>Medium confidence</option><option>High confidence</option><option>Low confidence</option></select><button type="button" class="chat-share-pick" data-share-pick-chat="${escapeHtml(group.id)}" ${state.selected.length ? '' : 'disabled'}>Share pick</button><button type="submit">Send</button></form>`
+      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="Say something…" aria-label="Say something to the group" required /><button type="submit" aria-label="Send message">Send</button></form>`
       : '<p class="group-chat-locked">Join this group to join the conversation.</p>'}
   </section>`;
 }
@@ -1798,7 +2136,7 @@ function recentBetsTemplate(posts) {
         <div class="group-bets-pick"><span class="avatar-sm">${escapeHtml(post.selection.home.charAt(0))}</span><div><strong>${escapeHtml(label)}</strong><small>${escapeHtml(post.selection.home)} vs ${escapeHtml(post.selection.away)}</small></div></div>
         <div class="group-bets-by"><span class="avatar-sm ${groupPersonAvatarGradientClass(groupById(post.groupId), post.user)}">${escapeHtml(post.user.charAt(0))}</span>${escapeHtml(post.user)}</div>
         <strong>${currency(stake)}</strong>
-        <strong class="positive">${currency(returnValue)}</strong>
+        <strong>${currency(returnValue)}</strong>
       </div>`;
     }).join('')}
   </div>`;
@@ -1807,7 +2145,7 @@ function recentBetsTemplate(posts) {
 function groupPulseTemplate(group) {
   const pulse = groupPulseFor(group);
   const labels = { home: pulse.event.home, draw: 'Draw', away: pulse.event.away };
-  return `<section class="group-pulse panel-inset"><header class="section-head compact"><div><span>Group pulse</span><h2>${escapeHtml(pulse.event.home)} vs ${escapeHtml(pulse.event.away)}</h2><small>${escapeHtml(pulse.event.league)} · ${escapeHtml(pulse.event.startsAt)}</small></div><button type="button" class="social-secondary-button" data-open-live-room="${escapeHtml(group.id)}">Open live room</button></header><div class="group-pulse-bars">${Object.entries(pulse.counts).map(([outcome, count]) => { const percent = Math.round((count / pulse.totalVotes) * 100); return `<div class="group-pulse-row"><div><strong>${escapeHtml(labels[outcome])}</strong><span>${count} members · ${percent}%</span></div><div class="group-pulse-track"><i style="width:${percent}%"></i></div></div>`; }).join('')}</div><p class="group-pulse-note">Most members currently lean toward <strong>${escapeHtml(labels[pulse.leader])}</strong>. Pulse is synthetic demo data and updates as picks are shared.</p></section>`;
+  return `<details class="group-pulse group-pulse-accordion"><summary><span><b>Group pulse</b><strong>${escapeHtml(pulse.event.home)} vs ${escapeHtml(pulse.event.away)}</strong><small>${escapeHtml(pulse.event.league)} · ${escapeHtml(pulse.event.startsAt)}</small></span><i aria-hidden="true">⌄</i></summary><div class="group-pulse-content"><button type="button" class="social-secondary-button" data-open-live-room="${escapeHtml(group.id)}">Open live room</button><div class="group-pulse-bars">${Object.entries(pulse.counts).map(([outcome, count]) => { const percent = Math.round((count / pulse.totalVotes) * 100); return `<div class="group-pulse-row"><div><strong>${escapeHtml(labels[outcome])}</strong><span>${count} members · ${percent}%</span></div><div class="group-pulse-track"><i style="width:${percent}%"></i></div></div>`; }).join('')}</div><p class="group-pulse-note">Most members currently lean toward <strong>${escapeHtml(labels[pulse.leader])}</strong>. Pulse is synthetic demo data and updates as picks are shared.</p></div></details>`;
 }
 
 function memberProfileTemplate(groupId, memberId) {
@@ -1816,7 +2154,11 @@ function memberProfileTemplate(groupId, memberId) {
   if (!group || !member) return notFoundTemplate();
   const profile = memberProfileFor(group, member);
   const picks = profile.picks.length ? profile.picks : [{ id: 'synthetic-1', selection: { home: 'Manchester City', away: 'Arsenal', outcome: 'away', odds: '4.10' }, note: 'Form and matchup edge.', createdAt: '2026-09-26T18:00:00.000Z' }, { id: 'synthetic-2', selection: { home: 'St. George', away: 'Ethiopia Bunna', outcome: 'home', odds: '2.10' }, note: 'Home control and better recent form.', createdAt: '2026-09-24T16:30:00.000Z' }];
-  return `<main id="main-content" class="shell-width simple-page member-profile-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="member-profile-hero"><div class="avatar-xl ${avatarGradientClass(member.id || member.name)}">${escapeHtml(member.name.charAt(0))}</div><div><span>GROUP MEMBER · VERIFIED DEMO RECORD</span><h1>${escapeHtml(member.name)}</h1><p>${escapeHtml(member.handle)} · ${escapeHtml(profile.specialty)}</p></div><button type="button" class="member-follow-button ${state.followedMembers.includes(memberKey(group.id, member.id)) ? 'following' : ''}" data-follow-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">${state.followedMembers.includes(memberKey(group.id, member.id)) ? '✓ Following' : '+ Follow'}</button></section><section class="member-profile-stats"><div><strong>${profile.winRate}%</strong><span>Win rate</span></div><div><strong>${profile.roi}</strong><span>Demo ROI</span></div><div><strong>${escapeHtml(profile.streak)}</strong><span>Current streak</span></div><div><strong>${profile.total}</strong><span>Recorded picks</span></div></section><section class="member-profile-grid"><div class="panel-card"><div class="section-head compact"><div><span>Recent record</span><h2>Past picks</h2></div></div><div class="member-pick-list">${picks.slice(0, 6).map((pick) => `<article><span class="avatar-sm ${avatarGradientClass(pick.id)}">${escapeHtml((pick.selection?.outcome || 'p').charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(selectionLabelFor(pick.selection))}</strong><small>${escapeHtml(pick.selection.home)} vs ${escapeHtml(pick.selection.away)} · ${escapeHtml(formatTimestamp(pick.createdAt))}</small></div><b>${Number(pick.selection.odds).toFixed(2)}x</b></article>`).join('')}</div></div><aside class="panel-card member-profile-note"><span>About this record</span><h2>Transparent by design.</h2><p>Every result shown here is synthetic demo data. Picks, timing, odds and group context stay attached so members can evaluate a track record instead of a headline.</p></aside></section></main>`;
+  const memberIsOwner = member.id === (group.ownerId || 'you');
+  const memberIsAdmin = isGroupAdmin(group, member.id);
+  const canRemove = canManageGroup(group) && !memberIsOwner && member.id !== currentUserId();
+  const adminControls = canManageGroup(group) ? `<section class="member-admin-controls"><span>ADMIN CONTROLS</span><strong>${memberIsOwner ? 'Squad owner' : memberIsAdmin ? 'Squad admin' : 'Squad member'}</strong>${canRemove ? `<button type="button" data-remove-squad-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">Remove from squad</button>` : '<small>Owner and admin permissions are protected in this demo.</small>'}</section>` : '';
+  return squadWorkspaceTemplate(group, `<a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}/members" data-link>← Back to squad members</a><section class="member-profile-hero"><div class="avatar-xl ${avatarGradientClass(member.id || member.name)}">${escapeHtml(member.name.charAt(0))}</div><div><span>GROUP MEMBER · VERIFIED DEMO RECORD</span><h1>${escapeHtml(member.name)}</h1><p>${escapeHtml(member.handle)} · ${escapeHtml(profile.specialty)}</p></div><button type="button" class="member-follow-button ${state.followedMembers.includes(memberKey(group.id, member.id)) ? 'following' : ''}" data-follow-member="${escapeHtml(group.id)}" data-member-id="${escapeHtml(member.id)}">${state.followedMembers.includes(memberKey(group.id, member.id)) ? '✓ Following' : '+ Follow'}</button></section>${adminControls}<section class="member-profile-stats"><div><strong>${profile.winRate}%</strong><span>Win rate</span></div><div><strong>${profile.roi}</strong><span>Demo ROI</span></div><div><strong>${escapeHtml(profile.streak)}</strong><span>Current streak</span></div><div><strong>${profile.total}</strong><span>Recorded picks</span></div></section><section class="member-profile-grid"><div class="panel-card"><div class="section-head compact"><div><span>Recent record</span><h2>Past picks</h2></div></div><div class="member-pick-list">${picks.slice(0, 6).map((pick) => `<article><span class="avatar-sm ${avatarGradientClass(pick.id)}">${escapeHtml((pick.selection?.outcome || 'p').charAt(0).toUpperCase())}</span><div><strong>${escapeHtml(selectionLabelFor(pick.selection))}</strong><small>${escapeHtml(pick.selection.home)} vs ${escapeHtml(pick.selection.away)} · ${escapeHtml(formatTimestamp(pick.createdAt))}</small></div><b>${Number(pick.selection.odds).toFixed(2)}x</b></article>`).join('')}</div></div><aside class="panel-card member-profile-note"><span>About this record</span><h2>Transparent by design.</h2><p>Every result shown here is synthetic demo data. Picks, timing, odds and group context stay attached so members can evaluate a track record instead of a headline.</p></aside></section>`, 'member-profile-page');
 }
 
 function liveRoomTemplate(groupId) {
@@ -1827,46 +2169,132 @@ function liveRoomTemplate(groupId) {
   return `<main id="main-content" class="shell-width simple-page live-room-page"><a class="demo-back-link" href="/social/group/${encodeURIComponent(group.id)}" data-link>← Back to ${escapeHtml(group.name)}</a><section class="live-room-hero"><div><span>LIVE ROOM · SYNTHETIC MATCH DATA</span><h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1><p><i></i>${escapeHtml(event.startsAt)} · ${escapeHtml(event.league)}</p></div><strong class="live-room-score">${escapeHtml(event.score || '0–0')}</strong></section><section class="live-room-grid"><div class="panel-card"><div class="section-head compact"><div><span>Group sentiment</span><h2>How ${escapeHtml(group.name)} is leaning</h2></div><small>${pulse.totalVotes} signals</small></div>${groupPulseTemplate(group)}<div class="live-reactions"><span>React to the room</span><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">🔥 ${state.liveRoomReactions?.[group.id] || 0}</button><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">👏</button><button type="button" data-live-room-reaction="${escapeHtml(group.id)}">⚡</button></div></div><div class="panel-card live-room-chat-panel">${groupChatTemplate(group, groupChatFor(group.id))}</div></section></main>`;
 }
 
+function squadChannelIcon(channel) {
+  const icons = {
+    imessage: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#00d639"/><path d="M13 22.5c0-5.2 4.9-9.4 11-9.4s11 4.2 11 9.4-4.9 9.4-11 9.4c-1.2 0-2.4-.2-3.5-.5L16 34l1.2-4.1c-2.6-1.7-4.2-4.3-4.2-7.4Z" fill="#fff"/></svg>',
+    whatsapp: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#00c83c"/><path d="M24 12.2a11.8 11.8 0 0 0-10.1 17.9L12 36l6.1-1.8A11.8 11.8 0 1 0 24 12.2Zm6.1 17.2c-.3.8-1.7 1.5-2.3 1.5-.6.1-1.4.2-2.3-.1-.5-.2-1.2-.4-2.1-.8-3.7-1.6-6.1-5.3-6.3-5.6-.2-.2-1.5-2-.6-3.9.4-.9 1.1-1.1 1.5-1.1h.8c.2 0 .5 0 .7.6l.9 2.2c.1.2.1.4 0 .6l-.4.6-.6.7c-.2.2-.4.4-.2.8.3.4 1.1 1.8 2.4 2.9 1.6 1.4 2.9 1.8 3.3 2 .4.2.6.2.9-.1l1.1-1.3c.3-.4.5-.3.9-.2l2.2 1c.4.2.7.3.8.5.1.2.1 1-.2 1.7Z" fill="#fff"/></svg>',
+    instagram: '<svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="ig-gradient" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#ffd600"/><stop offset=".45" stop-color="#ff0069"/><stop offset="1" stop-color="#7638fa"/></linearGradient></defs><circle cx="24" cy="24" r="24" fill="url(#ig-gradient)"/><rect x="13" y="13" width="22" height="22" rx="6" fill="none" stroke="#fff" stroke-width="3"/><circle cx="24" cy="24" r="5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="31" cy="17" r="1.7" fill="#fff"/></svg>',
+    snapchat: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#ffeb00"/><path d="M24 14c-4.2 0-7 2.9-7 7.1v4.6c0 1.5-1.3 2.4-3.1 3.1 1.1.8 2.2 1 3.2 1 .2 1.5 1.4 2 2.7 2.1 1 .1 1.7.9 2.4 1.4.6.5 1.3.8 1.8.8s1.2-.3 1.8-.8c.7-.5 1.4-1.3 2.4-1.4 1.3-.1 2.5-.6 2.7-2.1 1 0 2.1-.2 3.2-1-1.8-.7-3.1-1.6-3.1-3.1v-4.6C31 16.9 28.2 14 24 14Z" fill="#fff" stroke="#111" stroke-width="1.7"/></svg>',
+    tiktok: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#050505"/><path d="M27 12v15.3a6.2 6.2 0 1 1-5.1-6.1v4a2.5 2.5 0 1 0 1.3 2.2V12h3.8c.5 2.8 2.1 4.4 5 5v3.8c-2.1-.2-3.8-.9-5-2.1V27a6.2 6.2 0 1 1-6.2-6.2" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    telegram: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#2aabee"/><path d="m11 23.5 25-9.2-4.5 20.4-7.2-5.3-4.1 3.9.6-6.5L11 23.5Z" fill="#fff"/><path d="m20.8 26.8 10.5-8.9-8.5 10.1" fill="none" stroke="#2aabee" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    x: '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#000"/><path d="M13.5 13.5h6.1l6.1 8.2 6.8-8.2h2.1l-7.9 9.6 8.8 11.4h-6.1l-6.9-9-7.5 9h-2.1l8.7-10.5-8.1-10.5Zm3.1 1.9 10.8 14.7h3L19.6 15.4h-3Z" fill="#fff"/></svg>',
+  };
+  return icons[channel] || icons.x;
+}
+
+function squadUserPlusIcon() {
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 19c.6-3 2.3-4.6 5.5-4.6s4.9 1.6 5.5 4.6M17 11v7m-3.5-3.5h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+}
+
+function squadInviteTemplate() {
+  if (!state.squadInviteOpen) return '';
+  const inviteUrl = `${window.location.origin}/social`;
+  const message = encodeURIComponent('Join me on Rovva Squad and compare picks with the group.');
+  const url = encodeURIComponent(inviteUrl);
+  const channels = [
+    ['imessage', 'iMessage', `sms:?&body=${message}%20${url}`],
+    ['whatsapp', 'WhatsApp', `https://wa.me/?text=${message}%20${url}`],
+    ['instagram', 'Instagram', inviteUrl],
+    ['snapchat', 'Snapchat', inviteUrl],
+    ['telegram', 'Telegram', `https://t.me/share/url?url=${url}&text=${message}`],
+    ['tiktok', 'TikTok', inviteUrl],
+    ['x', 'X (Twitter)', `https://twitter.com/intent/tweet?text=${message}&url=${url}`],
+  ];
+  return `<div class="squad-invite-overlay" data-squad-invite-overlay><section class="squad-invite-sheet" role="dialog" aria-modal="true" aria-labelledby="squad-invite-title"><div class="squad-sheet-handle" aria-hidden="true"></div><header><div><h2 id="squad-invite-title">INVITE YOUR FRIENDS</h2><p>Bring your group chat to Rovva Squad and compare picks together.</p></div><button type="button" data-close-squad-invite aria-label="Close invite sheet">×</button></header><div class="squad-channel-list">${channels.map(([id, label, href]) => `<div class="squad-channel-row">${squadChannelIcon(id)}<strong>${label}</strong><a href="${escapeHtml(href)}" ${['instagram', 'snapchat', 'tiktok'].includes(id) ? 'data-squad-copy-invite' : 'target="_blank" rel="noopener"'} data-channel="${id}">Invite</a></div>`).join('')}</div><button type="button" class="squad-close-button" data-close-squad-invite>Close</button></section></div>`;
+}
+
+function groupInviteSheetTemplate() {
+  if (!state.groupInviteSheetOpen) return '';
+  const group = groupById(state.groupInviteSheetOpen);
+  if (!group) return '';
+  const owner = group.members?.find((member) => member.id === (group.ownerId || 'you')) || group.members?.[0] || { name: group.name };
+  const inviteUrl = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+  const message = encodeURIComponent(`Join ${group.name} on Rovva Squad.`);
+  const encodedUrl = encodeURIComponent(inviteUrl);
+  const channels = [
+    ['instagram', 'Instagram', inviteUrl],
+    ['imessage', 'Messages', `sms:?&body=${message}%20${encodedUrl}`],
+    ['whatsapp', 'WhatsApp', `https://wa.me/?text=${message}%20${encodedUrl}`],
+    ['snapchat', 'Snapchat', inviteUrl],
+    ['telegram', 'Telegram', `https://t.me/share/url?url=${encodedUrl}&text=${message}`],
+    ['tiktok', 'TikTok', inviteUrl],
+    ['x', 'X', `https://twitter.com/intent/tweet?text=${message}&url=${encodedUrl}`],
+  ];
+  return `<div class="group-invite-sheet-overlay" data-group-invite-sheet-overlay><section class="group-invite-sheet" role="dialog" aria-modal="true" aria-labelledby="group-invite-sheet-title"><div class="squad-sheet-handle" aria-hidden="true"></div><header><button type="button" class="group-invite-sheet-icon" data-close-group-invite-sheet aria-label="Close invite sheet">×</button><h2 id="group-invite-sheet-title">Invite to Squad</h2><button type="button" class="group-invite-sheet-icon" data-refresh-invite-code="${escapeHtml(group.id)}" aria-label="Refresh invite code">↻</button></header><div class="group-invite-sheet-qr">${squadQrTemplate(group)}</div><div class="group-invite-sheet-identity"><strong>${escapeHtml(owner.name)}</strong><small>${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}</small></div><div class="group-invite-sheet-actions"><button type="button" data-group-invite-copy="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1.5"/><path d="M5 16V5.5C5 4.7 5.7 4 6.5 4H16"/></svg></span><b>Copy link</b></button><button type="button" data-group-invite-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div><div class="group-invite-sheet-channels"><button type="button" data-group-invite-native-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2v2h10a2 2 0 0 0 2-2v-6"/></svg></span><small>Share to…</small></button>${channels.map(([id, label, href]) => `<a href="${escapeHtml(href)}" ${['instagram', 'snapchat', 'tiktok'].includes(id) ? 'data-group-invite-copy-channel' : 'target="_blank" rel="noopener"'} data-channel="${id}">${squadChannelIcon(id)}<small>${label}</small></a>`).join('')}</div></section></div>`;
+}
+
+function squadQrTemplate(group) {
+  const seed = `${group.id}${group.code}`.split('').reduce((total, character) => ((total * 31) + character.charCodeAt(0)) >>> 0, 7);
+  const cells = [];
+  for (let row = 0; row < 21; row += 1) {
+    for (let column = 0; column < 21; column += 1) {
+      const finder = (originRow, originColumn) => row >= originRow && row < originRow + 7 && column >= originColumn && column < originColumn + 7;
+      const finderCell = (originRow, originColumn) => {
+        const localRow = row - originRow;
+        const localColumn = column - originColumn;
+        return localRow === 0 || localRow === 6 || localColumn === 0 || localColumn === 6 || (localRow >= 2 && localRow <= 4 && localColumn >= 2 && localColumn <= 4);
+      };
+      const inFinder = finder(0, 0) || finder(0, 14) || finder(14, 0);
+      const filled = inFinder ? finderCell(row < 7 ? 0 : 14, column < 7 ? 0 : column >= 14 ? 14 : 0) : (((seed + row * 17 + column * 29 + row * column * 7) % 11) < 5);
+      if (filled) cells.push(`<rect x="${column + 2}" y="${row + 2}" width=".72" height=".72" rx=".18"/>`);
+    }
+  }
+  return `<div class="squad-qr-wrap"><svg class="squad-qr" viewBox="0 0 25 25" role="img" aria-label="QR invite code for ${escapeHtml(group.name)}"><rect width="25" height="25" rx="3" fill="#0b111b"/>${cells.join('')}<circle cx="12.5" cy="12.5" r="2.2" fill="url(#squad-qr-gradient)" stroke="#0b111b" stroke-width=".45"/><defs><linearGradient id="squad-qr-gradient" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#7538f5"/><stop offset="1" stop-color="#15cad0"/></linearGradient></defs></svg></div>`;
+}
+
+function squadFriendsTemplate(group) {
+  if (!state.squadFriendsOpen || state.squadFriendsOpen !== group.id) return '';
+  const people = new Map(state.groups.flatMap((item) => item.members || []).filter((member) => member.id !== 'you').map((member) => [member.id || member.name, member]));
+  const friends = state.friends.map((friendId) => people.get(friendId)).filter(Boolean);
+  return `<div class="squad-friends-overlay" data-squad-friends-overlay><section class="squad-friends-panel" role="dialog" aria-modal="true" aria-labelledby="squad-friends-title"><div class="squad-sheet-handle" aria-hidden="true"></div><header><button type="button" data-close-squad-friends aria-label="Close find friends">×</button><h2 id="squad-friends-title">Find Friends</h2></header><label class="squad-friends-search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Find users & contacts" data-squad-friend-search /></label><div class="squad-friends-list">${friends.length ? friends.map((friend) => `<div class="squad-friend-row"><span class="avatar-sm ${avatarGradientClass(friend.id || friend.name)}">${escapeHtml(friend.name.charAt(0))}</span><div><strong>${escapeHtml(friend.name)}</strong><small>${escapeHtml(friend.handle || '@rovva-user')}</small></div><button type="button" data-add-squad-friend="${escapeHtml(friend.id || friend.name)}">Invite</button></div>`).join('') : `<div class="squad-friends-empty"><span aria-hidden="true">${squadUserPlusIcon()}</span><p>No friends found for this search</p><button type="button" data-open-squad-invite>Invite friends</button></div>`}</div></section></div>`;
+}
+
+function createDefaultSquad() {
+  const displayName = (state.user?.name || 'Demo Player').trim() || 'Demo Player';
+  const name = `${displayName}'s Squad`;
+  const existing = state.groups.find((group) => group.ownerId === 'you' && group.name === name);
+  if (existing) return existing;
+  const group = {
+    id: `squad-${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || Date.now().toString(36)}`,
+    name,
+    tone: ['blue', 'green', 'purple', 'orange'][state.groups.length % 4],
+    visibility: 'private',
+    positionSharing: 'all',
+    description: 'A private squad for sharing picks and following positions.',
+    memberCount: 1,
+    code: generateGroupCode(),
+    winRate: 0,
+    streak: 'Just started',
+    joined: true,
+    owner: true,
+    ownerId: 'you',
+    adminIds: ['you'],
+    profit: { '24h': 0, '7d': 0, '30d': 0, all: 0 },
+    members: [{ id: 'you', name: displayName, handle: state.user?.identity || '@you', pnl: 0 }],
+  };
+  state.groups = [group, ...state.groups];
+  persistGroups();
+  return group;
+}
+
 function socialTemplate() {
   const mine = state.groups.filter((group) => group.joined);
   const discover = state.groups.filter((group) => !group.joined && group.visibility === 'public');
   const list = state.socialTab === 'discover' ? discover : mine;
   const period = state.groupProfitPeriod;
   const ranked = [...list].sort((a, b) => Number(b.profit?.[period] ?? 0) - Number(a.profit?.[period] ?? 0));
-  const totalPicks = state.groupPosts.length;
-  const strongestGroup = [...state.groups].sort((a, b) => Number(b.winRate || 0) - Number(a.winRate || 0))[0];
   const emptyState = state.socialTab === 'discover'
     ? '<p class="social-empty">No more public groups to discover right now.</p>'
     : '<p class="social-empty">You have not joined a group yet. Create one, or discover a public group to join.</p>';
   return `<main id="main-content" class="shell-width simple-page social-page">
-    <section class="social-hero social-hero-card">
-      <div class="social-hero-copy">
-        <span>Rovva community</span>
-        <h1>Follow the people behind the picks.</h1>
-        <p>Build a trusted football group, share a pick with a code, and keep a transparent record of every demo call.</p>
-      </div>
-      <div class="social-hero-actions">
-        <button type="button" class="social-primary-button" data-toggle-group-composer>Create a group</button>
-        <form class="group-code-form" data-group-code-form>
-          <input type="text" name="code" placeholder="Enter group or pick code" maxlength="20" />
-          <button type="submit">Open</button>
-        </form>
-      </div>
-      <div class="social-hero-metrics" aria-label="Community overview">
-        <div><strong>${mine.length}</strong><span>Your groups</span></div>
-        <div><strong>${totalPicks}</strong><span>Shared picks</span></div>
-        <div><strong>${strongestGroup ? `${strongestGroup.winRate}%` : '—'}</strong><span>Top win rate</span></div>
-      </div>
-    </section>
-    ${state.groupCodeError ? `<p class="group-code-error">${escapeHtml(state.groupCodeError)}</p>` : ''}
-    ${state.groupComposerOpen ? groupComposerTemplate() : ''}
-
-    <nav class="social-tabs" aria-label="Social tabs">
-      <button type="button" class="${state.socialTab === 'mine' ? 'active' : ''}" data-social-tab="mine">My groups<span>${mine.length}</span></button>
-      <button type="button" class="${state.socialTab === 'discover' ? 'active' : ''}" data-social-tab="discover">Discover<span>${discover.length}</span></button>
-    </nav>
-
-    <section class="social-section social-directory">
+    <div class="social-layout">
+      <section class="social-main-column">
+        <nav class="social-tabs" role="tablist" aria-label="Squad tabs">
+      <button type="button" role="tab" aria-selected="${state.socialTab === 'mine'}" class="${state.socialTab === 'mine' ? 'active' : ''}" data-social-tab="mine">My groups<span>${mine.length}</span></button>
+      <button type="button" role="tab" aria-selected="${state.socialTab === 'discover'}" class="${state.socialTab === 'discover' ? 'active' : ''}" data-social-tab="discover">Discover<span>${discover.length}</span></button>
+        </nav>
+        ${state.groupCodeError ? `<p class="group-code-error">${escapeHtml(state.groupCodeError)}</p>` : ''}
+        <section class="social-section social-directory">
       <div class="section-head compact">
         <div><span>Ranked by demo profit</span><h2>${state.socialTab === 'discover' ? 'Find a group to follow' : 'Your group standings'}</h2></div>
         <nav class="period-toggle">${['24h', '7d', '30d', 'all'].map((p) => `<button type="button" class="${period === p ? 'active' : ''}" data-group-period="${p}">${p.toUpperCase()}</button>`).join('')}</nav>
@@ -1874,8 +2302,115 @@ function socialTemplate() {
       <div class="group-leaderboard-list">
         ${ranked.length ? ranked.map((group, index) => groupLeaderboardRowTemplate(group, index + 1)).join('') : emptyState}
       </div>
-    </section>
+        </section>
+      </section>
+      <aside class="rail-column squad-sidebar" aria-label="Squad tools">
+        <div class="rail-sticky squad-sidebar-sticky">
+          <button type="button" class="squad-invite-banner" data-open-squad-invite><span><strong>Invite your group chat</strong><small>Bring your people to Rovva Squad</small></span><div class="squad-banner-icons">${['imessage', 'whatsapp', 'instagram', 'snapchat'].map((channel) => squadChannelIcon(channel)).join('')}</div><i aria-hidden="true">×</i></button>
+          <section class="social-hero social-hero-card">
+            <div class="social-hero-copy">
+              <span>Rovva Squad</span>
+              <h1>Follow the people behind the picks.</h1>
+              <p>Build a trusted football group, share a pick with a code, and keep a transparent record of every demo call.</p>
+            </div>
+            <div class="social-hero-actions">
+              <button type="button" class="social-primary-button" data-create-squad>Create a squad</button>
+              <form class="group-code-form" data-group-code-form>
+                <input type="text" name="code" placeholder="Enter group or pick code" maxlength="20" />
+                <button type="submit">Open</button>
+              </form>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
   </main>`;
+}
+
+function squadWorkspaceDirectoryTemplate(activeGroupId) {
+  const groups = state.groups.filter((group) => group.joined);
+  const accountName = state.user?.name || 'Demo Player';
+  return `<aside class="squad-workspace-directory" aria-label="Your squads"><a class="squad-workspace-back" href="/social" data-link>← Squad directory</a><header><span>ROVVA SQUAD</span><h2>Your groups</h2></header><nav>${groups.length ? groups.map((group) => `<a class="squad-workspace-group ${group.id === activeGroupId ? 'active' : ''}" href="/social/group/${encodeURIComponent(group.id)}" data-link><span class="squad-workspace-group-avatar ${userAvatarGradientClass()}">${escapeHtml(accountName.charAt(0))}</span><span><strong>${escapeHtml(group.name)}</strong><small>${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}</small></span><i aria-hidden="true">›</i></a>`).join('') : '<p class="squad-workspace-empty">Create a squad to get started.</p>'}</nav><button type="button" class="squad-workspace-create" data-create-squad>+ Create a squad</button></aside>`;
+}
+
+function squadWorkspaceTemplate(group, content, pageClass = '') {
+  return `<main id="main-content" class="shell-width simple-page social-page squad-workspace-page"><div class="squad-workspace-layout">${squadWorkspaceDirectoryTemplate(group.id)}<section class="squad-workspace-panel ${pageClass}">${content}</section></div></main>`;
+}
+
+function squadPositionsFor(group) {
+  const activeStatuses = ['pending', 'open', 'live', 'under_review'];
+  const settledStatuses = ['won', 'lost', 'void', 'cashed_out'];
+  const positions = new Map();
+  const addPosition = (position) => {
+    const key = `${position.userId}:${position.selection?.eventId}:${position.selection?.outcome}`;
+    positions.set(key, position);
+  };
+  state.bets.filter((bet) => bet.eventId && (!bet.status || [...activeStatuses, ...settledStatuses].includes(bet.status))).forEach((bet) => {
+      const selection = normalizeSelection({ eventId: bet.eventId, outcome: bet.outcome, home: bet.home, away: bet.away, odds: bet.odds });
+      addPosition({
+        id: `bet-${bet.id}`,
+        sourceId: bet.id,
+        sourceType: 'bet',
+        groupId: group.id,
+        userId: currentUserId(),
+        user: state.user?.name || 'You',
+        selection,
+        stake: Number(bet.stake || 0),
+        potentialReturn: Number(bet.potentialReturn || 0),
+        currentValue: settledStatuses.includes(bet.status) ? Number(betReturnedAmount(bet) || 0) : Number(bet.currentValue ?? bet.stake ?? 0),
+        status: bet.status || 'open',
+        createdAt: bet.acceptedAt || bet.createdAt || new Date().toISOString(),
+      });
+  });
+  groupPostsFor(group.id).forEach((post) => {
+    const selection = normalizeSelection(post.selection);
+    const event = eventById(selection.eventId);
+    const owner = (group.members || []).find((member) => member.name === post.user || member.id === post.user);
+    addPosition({
+      id: `post-${post.id}`,
+      sourceId: post.id,
+      sourceType: 'post',
+      groupId: group.id,
+      userId: owner?.id || post.user,
+      user: post.user,
+      selection,
+      stake: Number(post.stake || 100),
+      potentialReturn: Number(post.stake || 100) * Number(selection.odds || 0),
+      currentValue: Number(post.stake || 100),
+      status: event?.status === 'live' ? 'live' : 'open',
+      createdAt: post.createdAt,
+      note: post.note,
+    });
+  });
+  return [...positions.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function squadPositionCardTemplate(position, { chat = false } = {}) {
+  const selection = position.selection || {};
+  const event = eventById(selection.eventId);
+  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(position.status);
+  const market = event ? `${event.home} vs ${event.away}` : `${selection.home || 'Market'} vs ${selection.away || ''}`;
+  const direction = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : selection.outcome === 'draw' ? 'Draw' : selection.outcome || 'Position';
+  const odds = Number(selection.odds || 0);
+  const stake = Number(position.stake || 0);
+  const current = Number(position.currentValue || 0);
+  const payout = Number(position.potentialReturn || 0);
+  const statusLabel = position.status === 'won' ? 'WON' : position.status === 'lost' ? 'LOST' : position.status === 'void' ? 'VOID' : position.status === 'cashed_out' ? 'CASHED OUT' : position.status === 'live' ? 'LIVE' : 'OPEN';
+  const resultTone = position.status === 'lost' ? 'lost' : position.status === 'won' || !settled ? 'positive' : 'neutral';
+  const body = `<div class="squad-position-market"><span>${escapeHtml(market)}</span><b class="squad-position-status ${resultTone}">${statusLabel}</b></div><strong class="squad-position-direction">${escapeHtml(direction)}</strong><p>@ ${odds.toFixed(2)}x · To win ${currency(payout)}</p><div class="squad-position-values"><div><small>Cost</small><strong>${currency(stake)}</strong></div><div><small>${settled ? (position.status === 'won' ? 'Payout' : 'Current') : 'Current'}</small><strong class="${resultTone}">${currency(settled && position.status === 'lost' ? 0 : settled ? payout : current)}</strong></div></div>`;
+  const openMatchAttrs = selection.eventId ? ` data-open-squad-position="${escapeHtml(selection.eventId)}" tabindex="0" role="link"` : '';
+  if (chat) return `<article class="squad-position-card squad-position-card-chat ${resultTone}"${openMatchAttrs}>${body}</article>`;
+  return `<article class="squad-position-entry"><header><div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(position.groupId), position.user)}">${escapeHtml(position.user.charAt(0))}</div><strong>${escapeHtml(position.user)}</strong><small>${escapeHtml(formatTimestamp(position.createdAt))}</small></header><div class="squad-position-card ${resultTone}"${openMatchAttrs}>${body}${!settled ? `<footer><button type="button" data-squad-position-action="buy" data-position-id="${escapeHtml(position.id)}">Buy more</button><button type="button" data-squad-position-action="sell" data-position-id="${escapeHtml(position.id)}">Sell</button><button type="button" class="squad-position-share" data-share-squad-position="${escapeHtml(position.id)}" aria-label="Share position to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5 16-3-6-8-2Z"/></svg></button></footer>` : ''}</div></article>`;
+}
+
+function squadPositionsTemplate(group, posts) {
+  const positions = squadPositionsFor(group);
+  const owners = Array.from(new Map(positions.map((position) => [position.userId, position])).values());
+  const selectedMember = state.groupPositionFilter === 'all' || owners.some((position) => position.userId === state.groupPositionFilter) ? state.groupPositionFilter : 'all';
+  const visiblePositions = selectedMember === 'all' ? positions : positions.filter((position) => position.userId === selectedMember);
+  if (!positions.length) return `<section class="squad-positions-empty" aria-labelledby="squad-positions-title"><h2 id="squad-positions-title">Positions</h2><div class="squad-no-positions"><strong>NO POSITIONS</strong><p>Browse from thousands of markets and share your picks in the Squad</p><a href="/sports/football" data-link>Browse markets</a></div></section>`;
+  const totalCost = positions.reduce((total, position) => total + Number(position.stake || 0), 0);
+  return `<section class="squad-positions" aria-labelledby="squad-positions-title"><header><div><h2 id="squad-positions-title">Positions</h2><p>${positions.length} ${positions.length === 1 ? 'position' : 'positions'} · ${currency(totalCost)} spent</p></div><button type="button" class="squad-position-filter-icon" aria-label="Filter positions">☷</button></header><div class="squad-position-filters"><button type="button" class="${selectedMember === 'all' ? 'active' : ''}" data-group-position-member="all"><span aria-hidden="true">◉</span> All ${positions.length}</button>${owners.map((position) => `<button type="button" class="${selectedMember === position.userId ? 'active' : ''}" data-group-position-member="${escapeHtml(position.userId)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, position.user)}" aria-hidden="true">${escapeHtml(position.user.charAt(0))}</span>${escapeHtml(position.user)} ${positions.filter((item) => item.userId === position.userId).length}</button>`).join('')}</div><div class="squad-position-feed">${visiblePositions.map((position) => squadPositionCardTemplate(position)).join('')}</div></section>`;
 }
 
 function groupDetailTemplate(groupId) {
@@ -1883,53 +2418,29 @@ function groupDetailTemplate(groupId) {
   if (!group) return notFoundTemplate();
   const posts = groupPostsFor(group.id);
   const messages = groupChatFor(group.id);
+  const positionCount = squadPositionsFor(group).length;
   const members = group.members || [];
-  const period = state.groupProfitPeriod;
-  const profit = Number(group.profit?.[period] ?? 0);
-  const periodLabel = { '24h': 'past 24h', '7d': 'past 7 days', '30d': 'past 30 days' }[period];
-  return `<main id="main-content" class="shell-width simple-page social-page group-detail-page">
-    <a class="demo-back-link" href="/social" data-link>← Back to Social</a>
-    <section class="group-detail-hero ${escapeHtml(group.tone)}">
-      <div class="group-badge large">${escapeHtml(group.name.charAt(0))}</div>
-      <div class="group-detail-head">
-        <div class="group-detail-title"><h1>${escapeHtml(group.name)}</h1><span class="group-visibility-badge ${group.visibility}">${group.visibility === 'public' ? 'Public' : 'Private'}</span></div>
-        <p>${escapeHtml(group.description)}</p>
-        <small>${group.memberCount} members</small>
-      </div>
-      <div class="group-detail-actions">
-        ${group.joined
-          ? `<button type="button" data-toggle-group-share="${escapeHtml(group.id)}">Share group</button>${group.owner ? `<button type="button" data-toggle-group-visibility="${escapeHtml(group.id)}">${group.visibility === 'public' ? 'Make private' : 'Make public'}</button>` : `<button type="button" data-leave-group="${escapeHtml(group.id)}">Leave group</button>`}`
-          : group.visibility === 'public'
-            ? `<button type="button" data-join-group="${escapeHtml(group.id)}">Join group</button>`
-            : '<span class="group-private-note">Private group — ask a member for the invite code.</span>'}
-      </div>
+  const ownerMember = members.find((member) => member.id === (group.ownerId || 'you')) || members[0] || { name: group.name };
+  return squadWorkspaceTemplate(group, `
+    <a class="demo-back-link" href="/social" data-link>← Back to Squad</a>
+    <section class="squad-page-head">
+      <a href="/social" data-link class="squad-back-button" aria-label="Go back">‹</a>
+      <a class="squad-owner-link" href="/social/group/${encodeURIComponent(group.id)}/settings" data-link aria-label="Open squad settings"><div class="squad-avatar ${groupPersonAvatarGradientClass(group, ownerMember.name)}" aria-hidden="true">${escapeHtml(ownerMember.name.charAt(0))}</div><div class="squad-page-title"><h1>${escapeHtml(group.name)}</h1><small>${group.memberCount} members · ${group.visibility === 'public' ? 'Public squad' : 'Private squad'}</small></div></a>
+      <button type="button" class="squad-find-icon" data-open-group-invite-sheet="${escapeHtml(group.id)}" aria-label="Invite new members">${squadUserPlusIcon()}</button>
     </section>
+    <nav class="squad-view-tabs" role="tablist" aria-label="Squad views">
+      <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'chat'}" class="${state.groupPanelTab === 'chat' ? 'active' : ''}" data-group-panel-tab="chat">Chat</button>
+      <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'positions'}" class="${state.groupPanelTab === 'positions' ? 'active' : ''}" data-group-panel-tab="positions">Positions${positionCount ? `<b class="squad-position-tab-count">${positionCount}</b>` : ''}</button>
+    </nav>
+    ${state.groupPanelTab === 'chat' ? `<section class="squad-invite-card">
+      ${squadQrTemplate(group)}
+      <div class="squad-invite-copy"><strong>${escapeHtml(group.name).toUpperCase()}</strong><p>Scan to join this squad and follow the conversation.</p><small>Invite code · ${escapeHtml(group.code)}</small></div>
+    </section>
+    <div class="squad-share-actions"><button type="button" data-squad-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2-2v-6"/></svg></span><b>Share to</b></button><button type="button" data-squad-copy-link="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></span><b>Copy link</b></button><button type="button" data-open-squad-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div>
     ${state.groupShareOpen === group.id ? groupShareTemplate(group) : ''}
-    <section class="group-detail-stats">
-      <div><strong>${group.winRate}%</strong><span>Win rate</span></div>
-      <div><strong>${escapeHtml(group.streak)}</strong><span>Streak</span></div>
-      <div><strong>${posts.length}</strong><span>Active picks</span></div>
-      <div><strong>${escapeHtml(group.code)}</strong><span>Invite code</span></div>
-    </section>
-    <section class="social-section two-column group-detail-layout">
-      <div class="panel-card">
-        <div class="section-head compact">
-          <div><span>Group profit</span><h2 class="group-profit-value ${profit >= 0 ? 'positive' : 'negative'}">${profit >= 0 ? '+' : '−'}${currency(Math.abs(profit))}</h2><p class="group-profit-caption">${periodLabel}</p></div>
-          <nav class="period-toggle">${['24h', '7d', '30d'].map((p) => `<button type="button" class="${period === p ? 'active' : ''}" data-group-period="${p}">${p.toUpperCase()}</button>`).join('')}</nav>
-        </div>
-        ${topMembersTemplate(group)}
-        ${groupPulseTemplate(group)}
-        ${groupChatTemplate(group, messages)}
-      </div>
-      <aside class="panel-card side-panel">
-        <nav class="group-panel-tabs">
-          <button type="button" class="active">Members</button>
-          ${members.length > 1 ? `<button type="button" class="follow-all-link" data-follow-all-members="${escapeHtml(group.id)}">Follow all</button>` : ''}
-        </nav>
-        <p class="group-member-count">${members.length} members</p><ul class="group-member-list">${members.map((member) => memberRowTemplate(group, member)).join('')}</ul>
-      </aside>
-    </section>
-  </main>`;
+    <section class="squad-view-content">${groupChatTemplate(group, messages)}</section>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
+    ${squadFriendsTemplate(group)}
+  `, 'group-detail-page');
 }
 
 function infoTemplate(type) {
@@ -1975,6 +2486,10 @@ function routeTemplate() {
   if (['/wallet', '/my-bets', '/profile'].includes(path)) return protectedAccountTemplate(path);
   if (path.startsWith('/social/group/')) {
     const parts = path.split('/').filter(Boolean);
+    if (parts[3] === 'settings') return squadSettingsTemplate(decodeURIComponent(parts[2]));
+    if (parts[3] === 'members') return squadMembersTemplate(decodeURIComponent(parts[2]));
+    if (parts[3] === 'manage') return notFoundTemplate();
+    if (parts[3] === 'campaign') return manageCampaignTemplate(decodeURIComponent(parts[2]));
     if (parts[2] === 'live') return liveRoomTemplate(decodeURIComponent(parts[1]));
     if (parts[3] === 'live') return liveRoomTemplate(decodeURIComponent(parts[2]));
     return groupDetailTemplate(decodeURIComponent(parts[2]));
@@ -1992,7 +2507,7 @@ function routeTemplate() {
 
 function footerTemplate() {
   return `<footer class="site-footer"><div class="shell-width">
-    <div class="footer-grid"><div class="footer-brand"><a class="brand" href="/" data-link><span>Rovva</span></a><p>Football, made clearer.</p><span>Web prototype · v0.1</span></div>
+    <div class="footer-grid"><div class="footer-brand"><a class="brand" href="/" data-link><span>Rovva</span></a><p>Sports, made clearer.</p><span>Web prototype · v0.1</span></div>
       <div><h2>${t('Markets')}</h2><a href="/football" data-link>${t('Football')}</a><a href="/live" data-link>${t('Live')}</a><a href="/ethiopia" data-link>${t('Ethiopia')}</a><a href="/popular" data-link>${t('Popular')}</a></div>
       <div><h2>${t('Support')}</h2><a href="/help" data-link>${t('Help center')}</a><a href="/responsible-play" data-link>${t('Responsible play')}</a><a href="/how-it-works" data-link>${t('How it works')}</a></div>
       <div><h2>${t('Company')}</h2><a href="/terms" data-link>${t('Terms')}</a><a href="/privacy" data-link>${t('Privacy')}</a><span>Roadmap</span></div></div>
@@ -2004,7 +2519,7 @@ function mobileNavTemplate() {
   const portfolioPath = state.user ? '/my-bets' : '/login';
   const portfolioAttrs = state.user ? 'data-link' : 'data-auth-open="login"';
   const portfolioValue = state.user ? `ETB ${Math.round(state.user.balance).toLocaleString('en-US')}` : 'ETB 0';
-  return `${state.mobileSearchOpen ? `<div class="mobile-search-panel"><form class="mobile-search-form" data-search-form role="search"><span aria-hidden="true">⌕</span><input name="q" data-search-input aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus><button type="button" data-mobile-search-close aria-label="Close search">×</button><div class="search-dropdown"></div></form></div>` : ''}<nav class="mobile-nav" aria-label="Mobile navigation">
+  return `${state.mobileSearchOpen ? `<div class="mobile-search-panel"><form class="mobile-search-form" data-search-form role="search"><span aria-hidden="true">⌕</span><input name="q" data-search-input aria-label="Search matches, teams, leagues" placeholder="Search matches, teams, leagues" autocomplete="off" autofocus><button type="button" data-mobile-search-close aria-label="Close search">×</button><div class="search-dropdown open">${searchQuickSportsTemplate()}</div></form></div>` : ''}<nav class="mobile-nav" aria-label="Mobile navigation">
     <a href="/" ${activePath('/') ? 'class="active"' : ''} data-link><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-7Z"/><path d="M9 20v-5h6v5"/></svg><span>Home</span></a>
     <button type="button" class="${state.mobileSearchOpen || currentPath() === '/search' ? 'active' : ''}" data-mobile-search aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.7"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
     <a href="${portfolioPath}" ${portfolioAttrs} class="portfolio ${['/my-bets', '/wallet', '/profile'].some((path) => currentPath().startsWith(path)) ? 'active' : ''}"><em>${portfolioValue}</em><span>Portfolio</span></a>
@@ -2168,8 +2683,10 @@ function render(preserveScroll = true) {
   const y = preserveScroll ? window.scrollY : 0;
   destroyEventChart();
   destroyEventChart = () => {};
+  destroyProfileChart();
+  destroyProfileChart = () => {};
   document.documentElement.lang = state.locale === 'am' ? 'am' : 'en';
-  document.title = `Rovva — ${currentPath() === '/' ? 'Football, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
+  document.title = `Rovva — ${currentPath() === '/' ? 'Sports, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
   let page = '';
   try {
     page = routeTemplate();
@@ -2180,9 +2697,10 @@ function render(preserveScroll = true) {
     page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
-  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · showing saved synthetic data</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}`;
+  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · showing saved synthetic data</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
-  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException));
+  document.body.classList.toggle('squad-workspace-active', currentPath().startsWith('/social/group/'));
+  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException) || Boolean(state.groupInviteOpen) || Boolean(state.shareComposer) || state.squadInviteOpen || Boolean(state.squadFriendsOpen) || Boolean(state.groupInviteSheetOpen) || Boolean(state.positionSharingPickerOpen) || Boolean(state.squadNameEditorOpen));
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
@@ -2193,12 +2711,22 @@ function render(preserveScroll = true) {
     try { destroyEventChart = mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]')); }
     catch { chartElement.replaceChildren(); chartElement.classList.add('failed'); }
   }
+  const profileChartElement = document.querySelector('[data-profile-chart]');
+  if (profileChartElement) {
+    try { destroyProfileChart = mountAccountChart(profileChartElement, JSON.parse(profileChartElement.dataset.profileHistory || '[]'), { formatter: (value) => currency(value) }); }
+    catch { profileChartElement.replaceChildren(); profileChartElement.classList.add('failed'); }
+  }
   document.querySelector('[data-header]')?.classList.toggle('scrolled', y > 4);
   if (state.authModalOpen) requestAnimationFrame(() => (document.querySelector('[autofocus]') || document.querySelector('[data-auth-close]'))?.focus());
   if (state.paymentModalOpen) requestAnimationFrame(() => document.querySelector('[data-payment-close]')?.focus());
   if (state.betException) requestAnimationFrame(() => document.querySelector('[data-exception-close]')?.focus());
   if (state.transactionDetailId) requestAnimationFrame(() => document.querySelector('[data-transaction-close]')?.focus());
   if (state.betReviewOpen || state.receipt) requestAnimationFrame(() => document.querySelector('.bet-flow-modal button')?.focus());
+  if (state.groupInviteOpen) requestAnimationFrame(() => document.querySelector('[data-group-invite-close]')?.focus());
+  if (state.groupInviteSheetOpen) requestAnimationFrame(() => document.querySelector('[data-close-group-invite-sheet]')?.focus());
+  if (state.positionSharingPickerOpen) requestAnimationFrame(() => document.querySelector('[data-position-sharing-option].active')?.focus());
+  if (state.squadNameEditorOpen) requestAnimationFrame(() => document.querySelector('[data-squad-name-form] input')?.focus());
+  if (state.shareComposer) requestAnimationFrame(() => document.querySelector('[data-share-composer-close]')?.focus());
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
@@ -2218,8 +2746,7 @@ app.addEventListener('click', (event) => {
     return;
   }
   if (event.target.closest('[data-mobile-search]')) {
-    state.mobileSearchOpen = true;
-    render();
+    navigate('/search');
     return;
   }
   if (event.target.closest('[data-mobile-search-close]')) {
@@ -2330,6 +2857,36 @@ app.addEventListener('click', (event) => {
     state.menuOpen = false;
     if (state.accountMenuOpen) state.settingsPanel = 'main';
     render();
+    return;
+  }
+  const profileRange = event.target.closest('[data-profile-range]');
+  if (profileRange) {
+    state.profileRange = profileRange.dataset.profileRange;
+    render();
+    return;
+  }
+  const profileMetric = event.target.closest('[data-profile-metric]');
+  if (profileMetric) {
+    state.profileMetric = profileMetric.dataset.profileMetric;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-profile-edit]')) {
+    showToast('Profile editing will be available when account names are persistent.');
+    return;
+  }
+  if (event.target.closest('[data-reset-demo]')) {
+    if (!window.confirm('Reset local demo bets and restore the demo wallet?')) return;
+    state.selected = [];
+    state.stake = 0;
+    state.bets = [];
+    state.transactions = [...demoFundingTransactions];
+    state.user.balance = 1000;
+    persistTicket();
+    localStorage.setItem('rovva-bets', JSON.stringify(state.bets));
+    localStorage.setItem('rovva-transactions', JSON.stringify(state.transactions));
+    persistSession();
+    showToast('Local demo account data was reset.');
     return;
   }
   if (event.target.closest('[data-account-menu-back]')) {
@@ -2514,6 +3071,8 @@ app.addEventListener('click', (event) => {
     if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
     bet.status = result;
     bet.settledAt = new Date().toISOString();
+    bet.settlementOutcome = result === 'won' ? bet.outcome : result === 'lost' ? ({ home: 'away', away: 'home', draw: null }[bet.outcome] || null) : null;
+    bet.finalScore = bet.finalScore || (result === 'void' ? '—' : 'Final');
     bet.settlementReason = result === 'won' ? 'Official demo result recorded' : result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : 'Cash-out accepted in demo controls';
     const credit = result === 'won' ? bet.potentialReturn : result === 'void' ? bet.stake : result === 'cashed_out' ? Math.round(bet.stake * .9 * 100) / 100 : 0;
     if (result === 'cashed_out') bet.returnedAmount = credit;
@@ -2728,19 +3287,335 @@ app.addEventListener('click', (event) => {
     copyText(window.location.href, 'Event link copied.', 'Could not copy the event link.');
     return;
   }
+  const openShareComposer = event.target.closest('[data-open-share-composer]');
+  if (openShareComposer) {
+    const eventId = openShareComposer.dataset.openShareComposer;
+    const bet = openShareComposer.dataset.shareBetId ? state.bets.find((item) => item.id === openShareComposer.dataset.shareBetId) : null;
+    const selection = bet || state.selected.find((item) => item.eventId === eventId);
+    state.shareComposer = { eventId, outcome: selection?.outcome || (state.focusedMarket?.eventId === eventId ? state.focusedMarket.outcome : 'home'), betId: bet?.id || null };
+    state.receipt = null;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-share-composer-close]') || event.target.matches('[data-share-composer-overlay]')) {
+    state.shareComposer = null;
+    render();
+    return;
+  }
+  const shareOutcome = event.target.closest('[data-share-outcome]');
+  if (shareOutcome && state.shareComposer) {
+    state.shareComposer.outcome = shareOutcome.dataset.shareOutcome;
+    render();
+    return;
+  }
   const shareEvent = event.target.closest('[data-share-event]');
   if (shareEvent) {
-    const shareData = { title: shareEvent.dataset.shareTitle || 'Rovva event', url: window.location.href };
-    if (navigator.share) navigator.share(shareData).catch(() => {});
-    else copyText(window.location.href, 'Event link copied.', 'Could not share this event.');
+    const title = shareEvent.dataset.shareTitle || 'Rovva match';
+    const url = window.location.href;
+    shareMatchNatively(title, url).then((shared) => {
+      if (!shared) showToast('Native sharing is unavailable in this browser. Open the match on iPhone, iPad, or Android to use the device share sheet.');
+    });
     return;
   }
   if (event.target.closest('[data-coming-soon]')) { showToast('The mobile application is planned after the web simulation is validated.'); return; }
 
   const socialTab = event.target.closest('[data-social-tab]');
   if (socialTab) { state.socialTab = socialTab.dataset.socialTab; render(); return; }
+  if (event.target.closest('[data-create-squad]')) {
+    const squad = createDefaultSquad();
+    navigate(`/social/group/${encodeURIComponent(squad.id)}`);
+    return;
+  }
+  const openSquadMembers = event.target.closest('[data-open-squad-members]');
+  if (openSquadMembers) {
+    navigate(`/social/group/${encodeURIComponent(openSquadMembers.dataset.openSquadMembers)}/members`);
+    return;
+  }
+  const squadMembersTab = event.target.closest('[data-squad-members-tab]');
+  if (squadMembersTab) {
+    state.squadMembersTab = squadMembersTab.dataset.squadMembersTab;
+    render();
+    return;
+  }
+  const openPositionSharingPicker = event.target.closest('[data-open-position-sharing-picker]');
+  if (openPositionSharingPicker) {
+    state.positionSharingPickerOpen = openPositionSharingPicker.dataset.openPositionSharingPicker;
+    render();
+    return;
+  }
+  if (event.target.matches('[data-position-sharing-overlay]')) {
+    state.positionSharingPickerOpen = null;
+    render();
+    return;
+  }
+  const positionSharingOption = event.target.closest('[data-position-sharing-option]');
+  if (positionSharingOption) {
+    const group = groupById(positionSharingOption.dataset.groupId);
+    if (!group) return;
+    group.positionSharing = positionSharingOption.dataset.positionSharingOption === 'manual' ? 'manual' : 'all';
+    state.positionSharingPickerOpen = null;
+    persistGroups();
+    render();
+    return;
+  }
+  const removeSquadMember = event.target.closest('[data-remove-squad-member]');
+  if (removeSquadMember) {
+    const group = groupById(removeSquadMember.dataset.removeSquadMember);
+    const memberId = removeSquadMember.dataset.memberId;
+    if (!group || !canManageGroup(group)) { showToast('Only an admin can remove squad members.'); return; }
+    if (memberId === (group.ownerId || 'you')) { showToast('The squad owner cannot be removed.'); return; }
+    const member = group.members.find((item) => item.id === memberId);
+    if (!member) return;
+    if (!window.confirm(`Remove ${member.name} from ${group.name}?`)) return;
+    group.members = group.members.filter((item) => item.id !== memberId);
+    group.memberCount = group.members.length;
+    group.adminIds = (group.adminIds || []).filter((id) => id !== memberId);
+    persistGroups();
+    showToast(`${member.name} was removed from the squad.`);
+    navigate(`/social/group/${encodeURIComponent(group.id)}/members`);
+    return;
+  }
+  if (event.target.closest('[data-open-squad-invite]')) { state.squadFriendsOpen = null; state.squadInviteOpen = true; render(); return; }
+  if (event.target.closest('[data-close-squad-invite]') || event.target.matches('[data-squad-invite-overlay]')) { state.squadInviteOpen = false; render(); return; }
+  const openGroupInviteSheet = event.target.closest('[data-open-group-invite-sheet]');
+  if (openGroupInviteSheet) {
+    state.groupInviteSheetOpen = openGroupInviteSheet.dataset.openGroupInviteSheet;
+    state.groupInviteOpen = null;
+    state.squadInviteOpen = false;
+    state.squadFriendsOpen = null;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-close-group-invite-sheet]') || event.target.matches('[data-group-invite-sheet-overlay]')) {
+    state.groupInviteSheetOpen = null;
+    render();
+    return;
+  }
+  const refreshInviteCode = event.target.closest('[data-refresh-invite-code]');
+  if (refreshInviteCode) {
+    const group = groupById(refreshInviteCode.dataset.refreshInviteCode);
+    if (!group) return;
+    if (!isGroupOwner(group)) { showToast('Only the squad owner can refresh the invite code.'); return; }
+    group.code = generateGroupCode();
+    persistGroups();
+    render();
+    showToast('Invite code refreshed.');
+    return;
+  }
+  const groupInviteCopy = event.target.closest('[data-group-invite-copy]');
+  if (groupInviteCopy) {
+    const group = groupById(groupInviteCopy.dataset.groupInviteCopy);
+    if (!group) return;
+    copyText(`${window.location.origin}/social/group/${group.id}?code=${group.code}`, 'Squad link copied.', 'Could not copy the squad link.');
+    return;
+  }
+  const groupInviteFriends = event.target.closest('[data-group-invite-friends]');
+  if (groupInviteFriends) {
+    state.groupInviteSheetOpen = null;
+    state.squadFriendsOpen = groupInviteFriends.dataset.groupInviteFriends;
+    render();
+    return;
+  }
+  const groupInviteNativeShare = event.target.closest('[data-group-invite-native-share]');
+  if (groupInviteNativeShare) {
+    const group = groupById(groupInviteNativeShare.dataset.groupInviteNativeShare);
+    if (!group) return;
+    const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+    shareMatchNatively(group.name, url).then((shared) => {
+      if (!shared) copyText(url, 'Squad link copied.', 'Native sharing is unavailable in this browser.');
+    });
+    return;
+  }
+  const groupInviteCopyChannel = event.target.closest('[data-group-invite-copy-channel]');
+  if (groupInviteCopyChannel) {
+    event.preventDefault();
+    const group = groupById(state.groupInviteSheetOpen);
+    if (!group) return;
+    const channelLabels = { instagram: 'Instagram', snapchat: 'Snapchat', tiktok: 'TikTok' };
+    copyText(`${window.location.origin}/social/group/${group.id}?code=${group.code}`, `${channelLabels[groupInviteCopyChannel.dataset.channel] || 'Social'} invite link copied.`, 'Could not copy the invite link.');
+    return;
+  }
+  const squadCopyInvite = event.target.closest('[data-squad-copy-invite]');
+  if (squadCopyInvite) {
+    event.preventDefault();
+    const channelLabels = { instagram: 'Instagram', snapchat: 'Snapchat', tiktok: 'TikTok' };
+    copyText(`${window.location.origin}/social`, `${channelLabels[squadCopyInvite.dataset.channel] || 'Social'} invite link copied.`, 'Could not copy the invite link.');
+    return;
+  }
+  const openSquadFriends = event.target.closest('[data-open-squad-friends]');
+  if (openSquadFriends) { state.squadFriendsOpen = openSquadFriends.dataset.openSquadFriends; render(); return; }
+  if (event.target.closest('[data-close-squad-friends]') || event.target.matches('[data-squad-friends-overlay]')) { state.squadFriendsOpen = null; render(); return; }
+  const squadShare = event.target.closest('[data-squad-share]');
+  if (squadShare) {
+    const group = groupById(squadShare.dataset.squadShare);
+    if (!group) return;
+    const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+    shareMatchNatively(group.name, url).then((shared) => {
+      if (!shared) copyText(url, 'Squad link copied.', 'Native sharing is unavailable in this browser.');
+    });
+    return;
+  }
+  const squadCopyLink = event.target.closest('[data-squad-copy-link]');
+  if (squadCopyLink) {
+    const group = groupById(squadCopyLink.dataset.squadCopyLink);
+    if (!group) return;
+    copyText(`${window.location.origin}/social/group/${group.id}?code=${group.code}`, 'Squad link copied.', 'Could not copy the squad link.');
+    return;
+  }
+  const squadSettingsShare = event.target.closest('[data-squad-settings-share]');
+  if (squadSettingsShare) {
+    const group = groupById(squadSettingsShare.dataset.squadSettingsShare);
+    if (!group) return;
+    const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+    shareMatchNatively(group.name, url).then((shared) => {
+      if (!shared) copyText(url, 'Squad link copied.', 'Native sharing is unavailable in this browser.');
+    });
+    return;
+  }
+  const editSquadName = event.target.closest('[data-edit-squad-name]');
+  if (editSquadName) {
+    const group = groupById(editSquadName.dataset.editSquadName);
+    if (!group) return;
+    if (!isGroupOwner(group)) { showToast('Only the squad owner can change the squad name.'); return; }
+    state.squadNameEditorOpen = group.id;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-close-squad-name-editor]') || event.target.matches('[data-squad-name-editor-overlay]')) {
+    state.squadNameEditorOpen = null;
+    render();
+    return;
+  }
+  const squadSettingsAction = event.target.closest('[data-squad-settings-action]');
+  if (squadSettingsAction) {
+    const labels = { mute: 'Mute Chat', identity: 'Name and image editing', members: 'Squad members', visibility: 'Visibility and permissions', nicknames: 'Nicknames' };
+    const label = labels[squadSettingsAction.dataset.squadSettingsAction] || 'Squad settings';
+    showToast(`${label} will return when the squad management page is rebuilt.`);
+    return;
+  }
+  const togglePositionSharing = event.target.closest('[data-toggle-position-sharing]');
+  if (togglePositionSharing) {
+    const group = groupById(togglePositionSharing.dataset.togglePositionSharing);
+    if (!group) return;
+    group.positionSharing = group.positionSharing === 'all' ? 'shared' : 'all';
+    persistGroups();
+    render();
+    return;
+  }
+  const deleteSquad = event.target.closest('[data-delete-squad]');
+  if (deleteSquad) {
+    const group = groupById(deleteSquad.dataset.deleteSquad);
+    if (!group || !isGroupOwner(group)) { showToast('Only the squad owner can delete this squad.'); return; }
+    if (!window.confirm(`Delete ${group.name}? This demo squad will be removed from your local account.`)) return;
+    state.groups = state.groups.filter((item) => item.id !== group.id);
+    state.groupPosts = state.groupPosts.filter((post) => post.groupId !== group.id);
+    state.groupChat = state.groupChat.filter((message) => message.groupId !== group.id);
+    state.groupInvites = state.groupInvites.filter((invite) => invite.groupId !== group.id);
+    state.campaigns = state.campaigns.filter((campaign) => campaign.groupId !== group.id);
+    persistGroups();
+    navigate('/social');
+    return;
+  }
+  const addSquadFriend = event.target.closest('[data-add-squad-friend]');
+  if (addSquadFriend && state.squadFriendsOpen) {
+    const group = groupById(state.squadFriendsOpen);
+    const friend = state.groups.flatMap((item) => item.members || []).find((member) => state.friends.includes(member.id || member.name) && (member.id || member.name) === addSquadFriend.dataset.addSquadFriend);
+    if (group && friend && canManageGroup(group) && !group.members.some((member) => member.id === friend.id)) {
+      group.members = [...(group.members || []), { ...friend, pnl: Number(friend.pnl || 0) }];
+      group.memberCount = group.members.length;
+      state.squadFriendsOpen = null;
+      persistGroups();
+      showToast(`${friend.name} was added to the squad.`);
+      return;
+    }
+  }
   if (event.target.closest('[data-toggle-group-composer]')) {
     state.groupComposerOpen = !state.groupComposerOpen;
+    render();
+    return;
+  }
+  const openGroupInvite = event.target.closest('[data-open-group-invite]');
+  if (openGroupInvite) {
+    const group = groupById(openGroupInvite.dataset.openGroupInvite);
+    if (!group || !canManageGroup(group)) { showToast('Only the group owner or an admin can invite players.'); return; }
+    state.groupInviteOpen = group.id;
+    render();
+    return;
+  }
+  if (event.target.closest('[data-group-invite-close]') || event.target.matches('[data-group-invite-overlay]')) {
+    state.groupInviteOpen = null;
+    render();
+    return;
+  }
+  const rotateCode = event.target.closest('[data-rotate-group-code]');
+  if (rotateCode) {
+    const group = groupById(rotateCode.dataset.rotateGroupCode);
+    if (!group || !isGroupOwner(group)) { showToast('Only the group owner can rotate the invite code.'); return; }
+    group.code = generateGroupCode();
+    persistGroups();
+    showToast('Invite code rotated.');
+    render();
+    return;
+  }
+  const toggleAdmin = event.target.closest('[data-toggle-group-admin]');
+  if (toggleAdmin) {
+    const group = groupById(toggleAdmin.dataset.toggleGroupAdmin);
+    if (!group || !isGroupOwner(group)) { showToast('Only the group owner can change admin roles.'); return; }
+    group.adminIds = group.adminIds || [];
+    const memberId = toggleAdmin.dataset.memberId;
+    group.adminIds = group.adminIds.includes(memberId) ? group.adminIds.filter((id) => id !== memberId) : [...group.adminIds, memberId];
+    persistGroups();
+    render();
+    return;
+  }
+  const removeGroupMember = event.target.closest('[data-remove-group-member]');
+  if (removeGroupMember) {
+    const group = groupById(removeGroupMember.dataset.removeGroupMember);
+    if (!group || !canManageGroup(group)) return;
+    const memberId = removeGroupMember.dataset.memberId;
+    if (memberId === (group.ownerId || 'you')) { showToast('The owner cannot be removed from the group.'); return; }
+    group.members = (group.members || []).filter((member) => member.id !== memberId);
+    group.memberCount = Math.max(group.members.length, Number(group.memberCount || 1) - 1);
+    group.adminIds = (group.adminIds || []).filter((id) => id !== memberId);
+    persistGroups();
+    showToast('Member removed from the group.');
+    render();
+    return;
+  }
+  const cancelInvite = event.target.closest('[data-cancel-invite]');
+  if (cancelInvite) {
+    const invite = state.groupInvites.find((item) => item.id === cancelInvite.dataset.cancelInvite);
+    if (!invite) return;
+    invite.status = 'cancelled';
+    persistGroups();
+    showToast('Invitation cancelled.');
+    render();
+    return;
+  }
+  const acceptInvite = event.target.closest('[data-accept-invite]');
+  if (acceptInvite) {
+    const invite = state.groupInvites.find((item) => item.id === acceptInvite.dataset.acceptInvite);
+    const group = invite ? groupById(invite.groupId) : null;
+    if (!invite || !group || invite.status !== 'pending') return;
+    if (!(group.members || []).some((member) => member.id === invite.memberId)) {
+      group.members = [...(group.members || []), { id: invite.memberId, name: invite.name, handle: invite.handle, pnl: 0 }];
+      group.memberCount = Number(group.memberCount || 0) + 1;
+    }
+    invite.status = 'accepted';
+    invite.acceptedAt = new Date().toISOString();
+    persistGroups();
+    showToast(`${invite.name} joined the group in this demo.`);
+    return;
+  }
+  const campaignAction = event.target.closest('[data-campaign-action]');
+  if (campaignAction) {
+    const campaign = state.campaigns.find((item) => item.id === campaignAction.dataset.campaignId);
+    if (!campaign) return;
+    const action = campaignAction.dataset.campaignAction;
+    campaign.status = action === 'end' ? 'ended' : action === 'pause' ? 'paused' : 'active';
+    if (action === 'end') campaign.endedAt = new Date().toISOString();
+    persistGroups();
+    showToast(`Campaign ${campaign.status === 'ended' ? 'completed' : campaign.status}.`);
     render();
     return;
   }
@@ -2768,7 +3643,7 @@ app.addEventListener('click', (event) => {
   const toggleVisibility = event.target.closest('[data-toggle-group-visibility]');
   if (toggleVisibility) {
     const group = groupById(toggleVisibility.dataset.toggleGroupVisibility);
-    if (!group) return;
+    if (!group || !canManageGroup(group)) { showToast('Only the squad owner or an admin can change visibility.'); return; }
     group.visibility = group.visibility === 'public' ? 'private' : 'public';
     persistGroups();
     render();
@@ -2809,6 +3684,44 @@ app.addEventListener('click', (event) => {
   if (groupPeriod) {
     state.groupProfitPeriod = groupPeriod.dataset.groupPeriod;
     render();
+    return;
+  }
+  const groupPositionMember = event.target.closest('[data-group-position-member]');
+  if (groupPositionMember) {
+    state.groupPositionFilter = groupPositionMember.dataset.groupPositionMember || 'all';
+    render();
+    return;
+  }
+  const openSquadPosition = event.target.closest('[data-open-squad-position]');
+  if (openSquadPosition && !event.target.closest('button')) {
+    navigate(`/event/${encodeURIComponent(openSquadPosition.dataset.openSquadPosition)}`);
+    return;
+  }
+  const shareSquadPosition = event.target.closest('[data-share-squad-position]');
+  if (shareSquadPosition) {
+    const group = groupById(currentPath().match(/^\/social\/group\/([^/]+)/)?.[1]);
+    const position = group ? squadPositionsFor(group).find((item) => item.id === shareSquadPosition.dataset.shareSquadPosition) : null;
+    if (!group || !position) return;
+    state.groupChat = [...state.groupChat, {
+      id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
+      groupId: group.id,
+      user: position.user,
+      message: `${position.selection?.outcome === 'home' ? position.selection?.home : position.selection?.outcome === 'away' ? position.selection?.away : 'This position'} shared with the squad.`,
+      kind: 'position',
+      pick: { selection: { ...position.selection }, stake: position.stake, oddsAtShare: position.selection?.odds, currentOdds: position.selection?.odds, status: position.status, position: { ...position } },
+      reactions: { fire: 0, agree: 0 },
+      createdAt: new Date().toISOString(),
+    }];
+    state.groupPanelTab = 'chat';
+    state.chatReadAt[group.id] = new Date().toISOString();
+    persistGroups();
+    showToast('Position shared to chat.');
+    return;
+  }
+  const squadPositionAction = event.target.closest('[data-squad-position-action]');
+  if (squadPositionAction) {
+    const action = squadPositionAction.dataset.squadPositionAction === 'buy' ? 'Buy more' : 'Sell';
+    showToast(`${action} is available in the connected trading flow.`);
     return;
   }
   const groupPanelTab = event.target.closest('[data-group-panel-tab]');
@@ -2933,7 +3846,7 @@ app.addEventListener('input', (event) => {
     if (!dropdown) return;
     const value = event.target.value;
     dropdown.innerHTML = searchDropdownTemplate(value);
-    dropdown.classList.toggle('open', value.trim().length > 0);
+    dropdown.classList.add('open');
   }
   if (event.target.matches('[data-group-chat-input]')) {
     const groupId = event.target.closest('[data-group-chat-form]')?.dataset.groupId;
@@ -2945,6 +3858,18 @@ app.addEventListener('input', (event) => {
       state.chatTypingGroupId = null;
       indicator?.classList.remove('visible');
     }, 1400);
+  }
+  if (event.target.matches('[data-group-invite-search]')) {
+    const query = event.target.value.trim().toLowerCase();
+    event.target.closest('.group-invite-modal')?.querySelectorAll('[data-invite-candidate]').forEach((candidate) => {
+      candidate.hidden = query.length > 0 && !candidate.textContent.toLowerCase().includes(query);
+    });
+  }
+  if (event.target.matches('[data-squad-friend-search]')) {
+    const query = event.target.value.trim().toLowerCase();
+    event.target.closest('.squad-friends-panel')?.querySelectorAll('.squad-friend-row').forEach((row) => {
+      row.hidden = query.length > 0 && !row.textContent.toLowerCase().includes(query);
+    });
   }
 });
 
@@ -2996,6 +3921,8 @@ app.addEventListener('submit', (event) => {
       streak: 'Just started',
       joined: true,
       owner: true,
+      ownerId: 'you',
+      adminIds: ['you'],
       profit: { '24h': 0, '7d': 0, '30d': 0, all: 0 },
       members: [{ id: 'you', name: state.user?.name || 'You', handle: '@you', pnl: 0 }],
     };
@@ -3003,6 +3930,99 @@ app.addEventListener('submit', (event) => {
     state.groupComposerOpen = false;
     persistGroups();
     navigate(`/social/group/${group.id}`);
+  }
+  if (event.target.matches('[data-share-form]')) {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const eventId = data.get('eventId')?.toString();
+    const outcome = data.get('outcome')?.toString() || 'home';
+    const match = eventById(eventId);
+    const group = groupById(data.get('groupId')?.toString());
+    if (!match || !group?.joined) { showToast('Join a group before sharing a match.'); return; }
+    const bet = data.get('betId') ? state.bets.find((item) => item.id === data.get('betId').toString()) : null;
+    const currentOdds = Number(match.odds?.[outcome] || bet?.odds || 0);
+    const showStake = data.get('showStake') === 'on';
+    const selection = { eventId: match.id, outcome, odds: currentOdds, home: match.home, away: match.away };
+    state.groupChat = [...state.groupChat, {
+      id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
+      groupId: group.id,
+      user: state.user?.name || 'You',
+      message: data.get('message')?.toString().trim() || 'Sharing this match with the group.',
+      kind: 'pick',
+      confidence: data.get('confidence')?.toString() || 'Medium confidence',
+      pick: { selection, oddsAtShare: currentOdds, currentOdds, status: bet?.status || (match.status === 'live' ? 'live' : 'open'), stake: showStake ? Number(bet?.stake || state.stake || 0) : null, showStake, result: bet?.settlementOutcome || null },
+      reactions: { fire: 0, agree: 0 },
+      createdAt: new Date().toISOString(),
+    }];
+    state.shareComposer = null;
+    state.chatReadAt[group.id] = new Date().toISOString();
+    persistGroups();
+    showToast(`Shared to ${group.name}.`);
+    return;
+  }
+  if (event.target.matches('[data-invite-form]')) {
+    event.preventDefault();
+    const group = groupById(event.target.dataset.groupId);
+    if (!group || !canManageGroup(group)) return;
+    const memberIds = new FormData(event.target).getAll('memberIds').map((id) => id.toString());
+    const existing = new Set(groupInvitesFor(group.id).map((invite) => invite.memberId));
+    const newInvites = memberIds.map((memberId) => {
+      const member = state.groups.flatMap((item) => item.members || []).find((candidate) => candidate.id === memberId);
+      if (!member || existing.has(memberId)) return null;
+      return { id: `INV-${Date.now().toString(36).toUpperCase()}-${memberId}`, groupId: group.id, memberId: member.id, name: member.name, handle: member.handle, status: 'pending', invitedBy: currentUserId(), createdAt: new Date().toISOString() };
+    }).filter(Boolean);
+    if (!newInvites.length) { showToast('Select at least one new player.'); return; }
+    state.groupInvites = [...state.groupInvites, ...newInvites];
+    persistGroups();
+    showToast(`${newInvites.length} invitation${newInvites.length === 1 ? '' : 's'} sent.`);
+    return;
+  }
+  if (event.target.matches('[data-squad-name-form]')) {
+    event.preventDefault();
+    const group = groupById(event.target.dataset.groupId);
+    if (!group || !isGroupOwner(group)) { showToast('Only the squad owner can change the squad name.'); return; }
+    const name = new FormData(event.target).get('name')?.toString().trim() || '';
+    if (!name) { showToast('Enter a squad name.'); return; }
+    group.name = name.slice(0, 40);
+    state.squadNameEditorOpen = null;
+    persistGroups();
+    showToast('Squad name updated.');
+    render();
+    return;
+  }
+  if (event.target.matches('[data-manage-group-form]')) {
+    event.preventDefault();
+    const group = groupById(event.target.dataset.groupId);
+    if (!group || !canManageGroup(group)) return;
+    const data = new FormData(event.target);
+    const name = data.get('name')?.toString().trim();
+    if (!name) return;
+    group.name = name;
+    group.description = data.get('description')?.toString().trim() || 'A Rovva community group.';
+    group.visibility = data.get('visibility')?.toString() === 'private' ? 'private' : 'public';
+    persistGroups();
+    showToast('Group details saved.');
+    render();
+    return;
+  }
+  if (event.target.matches('[data-campaign-form]')) {
+    event.preventDefault();
+    const group = groupById(event.target.dataset.groupId);
+    if (!group || !canManageGroup(group)) return;
+    const data = new FormData(event.target);
+    const name = data.get('name')?.toString().trim() || '';
+    const startDate = data.get('startDate')?.toString() || '';
+    const endDate = data.get('endDate')?.toString() || '';
+    if (!name || !startDate || !endDate) return;
+    if (endDate < startDate) { showToast('The campaign end date must be after the start date.'); return; }
+    const metric = data.get('metric')?.toString() || 'profit';
+    const metricLabel = { profit: 'Highest demo profit', roi: 'Best demo ROI', winRate: 'Highest win rate', points: 'Most points' }[metric] || 'Highest demo profit';
+    const participants = data.getAll('participants').map((id) => id.toString());
+    state.campaigns = [{ id: `CAM-${Date.now().toString(36).toUpperCase()}`, groupId: group.id, name, description: data.get('description')?.toString().trim() || '', startDate, endDate, metric, metricLabel, participants, status: 'draft', createdAt: new Date().toISOString() }, ...state.campaigns];
+    persistGroups();
+    showToast('Campaign created as a draft.');
+    render();
+    return;
   }
   if (event.target.matches('[data-group-code-form]')) {
     event.preventDefault();
@@ -3093,6 +4113,13 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.receipt) { state.receipt = null; render(); return; }
   if (event.key === 'Escape' && state.accountMenuOpen) { state.accountMenuOpen = false; render(); return; }
   if (event.key === 'Escape' && state.betFiltersOpen) { state.betFiltersOpen = false; render(); return; }
+  if (event.key === 'Escape' && state.groupInviteOpen) { state.groupInviteOpen = null; render(); return; }
+  if (event.key === 'Escape' && state.groupInviteSheetOpen) { state.groupInviteSheetOpen = null; render(); return; }
+  if (event.key === 'Escape' && state.positionSharingPickerOpen) { state.positionSharingPickerOpen = null; render(); return; }
+  if (event.key === 'Escape' && state.squadNameEditorOpen) { state.squadNameEditorOpen = null; render(); return; }
+  if (event.key === 'Escape' && state.squadFriendsOpen) { state.squadFriendsOpen = null; render(); return; }
+  if (event.key === 'Escape' && state.squadInviteOpen) { state.squadInviteOpen = false; render(); return; }
+  if (event.key === 'Escape' && state.shareComposer) { state.shareComposer = null; render(); return; }
   if (event.key === 'Escape' && state.menuOpen) { state.menuOpen = false; render(); }
   if (event.key === '/' && !state.authModalOpen && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
     event.preventDefault();
@@ -3114,7 +4141,7 @@ document.addEventListener('click', (event) => {
 });
 
 app.addEventListener('focusin', (event) => {
-  if (event.target.matches('[data-search-input]') && event.target.value.trim()) {
+  if (event.target.matches('[data-search-input]')) {
     event.target.closest('form')?.querySelector('.search-dropdown')?.classList.add('open');
   }
 });

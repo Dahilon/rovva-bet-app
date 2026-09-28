@@ -168,3 +168,54 @@ export function mountProbabilityChart(container, history) {
     chart.remove();
   };
 }
+
+export function mountAccountChart(container, history, { formatter = (value) => `${Math.round(value)}` } = {}) {
+  if (!container || !Array.isArray(history) || history.length < 2) return () => {};
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const theme = isLight ? CHART_THEME.light : CHART_THEME.dark;
+  const chart = createChart(container, {
+    autoSize: true,
+    height: 260,
+    layout: { background: { color: 'transparent' }, textColor: theme.text, attributionLogo: true },
+    grid: { vertLines: { visible: false }, horzLines: { color: theme.grid, style: 2 } },
+    crosshair: { mode: CrosshairMode.Normal, vertLine: { color: theme.crosshairLine, width: 1, style: 2, labelBackgroundColor: theme.crosshairLabelBg }, horzLine: { visible: false, labelVisible: false } },
+    rightPriceScale: { borderVisible: false, scaleMargins: { top: .12, bottom: .12 }, minimumWidth: 64 },
+    leftPriceScale: { visible: false },
+    timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 1, barSpacing: 18, minBarSpacing: 4 },
+    localization: { priceFormatter: formatter },
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+  });
+  const data = history.map((point) => ({ time: point.time, value: Number(point.value) }));
+  const series = chart.addSeries(LineSeries, {
+    color: '#6683ff', lineWidth: 3, lineType: LineType.WithSteps, crosshairMarkerVisible: true,
+    crosshairMarkerRadius: 5, crosshairMarkerBorderWidth: 2, crosshairMarkerBorderColor: theme.crosshairMarkerBorder,
+    lastValueVisible: true, priceLineVisible: false, priceFormat: { type: 'custom', formatter, minMove: .01 },
+  });
+  series.setData(data);
+  chart.timeScale().fitContent();
+  const tooltip = document.createElement('div');
+  tooltip.className = 'chart-scrub-tooltip';
+  tooltip.setAttribute('aria-hidden', 'true');
+  container.append(tooltip);
+  let previous = -1;
+  const restore = () => { previous = -1; tooltip.classList.remove('visible'); series.setData(data); series.applyOptions({ lastValueVisible: true }); };
+  const scrub = (index, point) => {
+    if (index === previous) return;
+    previous = index;
+    const selected = history[index];
+    const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(Number(selected.time) * 1000));
+    series.setData(data.slice(0, index + 1));
+    series.applyOptions({ lastValueVisible: false });
+    tooltip.innerHTML = `<time>${date}</time><span><i style="--scrub-color:#6683ff"></i><b>${container.dataset.profileLabel || 'Account value'}</b><strong>${formatter(Number(selected.value))}</strong></span>`;
+    const width = 160;
+    tooltip.style.left = `${Math.max(8, Math.min(container.clientWidth - width - 8, point.x + (point.x > container.clientWidth * .68 ? -width - 14 : 14)))}px`;
+    tooltip.classList.add('visible');
+  };
+  chart.subscribeCrosshairMove((parameter) => {
+    if (!parameter.point || parameter.time == null || parameter.point.x < 0 || parameter.point.x > container.clientWidth) { restore(); return; }
+    const index = Math.max(0, Math.min(history.length - 1, data.findIndex((point) => Number(point.time) === Number(parameter.time))));
+    scrub(index, parameter.point);
+  });
+  return () => { tooltip.remove(); chart.remove(); };
+}

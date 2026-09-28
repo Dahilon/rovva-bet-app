@@ -4,8 +4,12 @@ import tradeCoin from './assets/trade.webp';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, rovvaDataProvider, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
+import { fromMinorUnits, toMinorUnits } from './domain/money.js';
+import { placeBet as placeBetApplication } from './application/placeBet.js';
+import { settleBetApplication } from './application/settleBet.js';
 
 const app = document.querySelector('#app');
+const demoIdFactory = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 const safeJson = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
@@ -155,6 +159,7 @@ const state = {
   transactionFilter: 'all',
   transactionDetailId: null,
   betReviewOpen: false,
+  betIdempotencyKey: null,
   receipt: null,
   betException: null,
   betExceptionReturnPath: null,
@@ -2960,30 +2965,62 @@ app.addEventListener('click', (event) => {
     }
     const acceptedAt = new Date().toISOString();
     const selectionLabel = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : t('Draw');
-    const bet = {
-      id: `RV-${Date.now().toString(36).toUpperCase()}`,
-      eventId: selection.eventId,
-      home: selection.home,
-      away: selection.away,
-      outcome: selection.outcome,
-      selectionLabel,
-      odds: Number(selection.odds),
-      stake: Math.round(state.stake * 100) / 100,
-      potentialReturn: Math.round(state.stake * Number(selection.odds) * 100) / 100,
-      status: 'open',
-      acceptedAt,
-    };
-    state.user.balance = Math.round((state.user.balance - bet.stake) * 100) / 100;
-    bet.balanceAfter = state.user.balance;
-    state.bets = [bet, ...state.bets];
-    state.transactions = [{
-      id: `TX-${Date.now().toString(36).toUpperCase()}`, betId: bet.id, type: 'bet_stake', label: `${bet.selectionLabel} stake`, amount: -bet.stake,
-      fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: acceptedAt, processedAt: acceptedAt,
-      description: 'Stake reserved for an accepted demo bet.',
-    }, ...state.transactions];
+    const idempotencyKey = state.betIdempotencyKey || (state.betIdempotencyKey = demoIdFactory('IDEMP'));
+    try {
+      const placed = placeBetApplication({
+        selection,
+        stake: state.stake,
+        availableBalance: state.user.balance,
+        existingBets: state.bets,
+        existingLedger: state.transactions,
+        idFactory: demoIdFactory,
+        idempotencyKey,
+        now: acceptedAt,
+      });
+      if (placed.duplicate) {
+        state.betReviewOpen = false;
+        state.receipt = { ...placed.bet, receiptMode: 'confirmed' };
+        render();
+        showToast('That demo bet was already accepted.');
+        return;
+      }
+      const domainBet = placed.bet;
+      const bet = {
+        id: domainBet.id,
+        idempotencyKey: domainBet.idempotencyKey,
+        eventId: domainBet.eventId,
+        home: selection.home,
+        away: selection.away,
+        outcome: domainBet.outcome,
+        selectionLabel,
+        odds: domainBet.odds,
+        stake: fromMinorUnits(domainBet.stakeMinor),
+        stakeMinor: domainBet.stakeMinor,
+        potentialReturn: fromMinorUnits(domainBet.potentialReturnMinor),
+        potentialReturnMinor: domainBet.potentialReturnMinor,
+        status: 'open',
+        domainStatus: domainBet.status,
+        acceptedAt: domainBet.acceptedAt,
+        balanceAfter: placed.balance,
+      };
+      state.user.balance = placed.balance;
+      state.bets = [bet, ...state.bets];
+      state.transactions = [{
+        id: placed.ledgerEntry.id, betId: bet.id, type: placed.ledgerEntry.type, label: `${bet.selectionLabel} stake`, amount: fromMinorUnits(placed.ledgerEntry.amountMinor),
+        fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: placed.ledgerEntry.createdAt, processedAt: placed.ledgerEntry.createdAt,
+        amountMinor: placed.ledgerEntry.amountMinor, balanceAfterMinor: placed.ledgerEntry.balanceAfterMinor,
+        description: placed.ledgerEntry.description,
+      }, ...state.transactions];
+    } catch (error) {
+      state.betReviewOpen = false;
+      showToast(error instanceof Error ? error.message : 'The demo bet could not be confirmed.');
+      render();
+      return;
+    }
     state.selected = [];
     state.focusedMarket = null;
     state.stake = 0;
+    state.betIdempotencyKey = null;
     state.betReviewOpen = false;
     state.receipt = { ...bet, receiptMode: 'confirmed' };
     persistTicket();
@@ -3069,21 +3106,50 @@ app.addEventListener('click', (event) => {
     const bet = state.bets.find((item) => item.id === settlement.dataset.settleBet);
     const result = settlement.dataset.result;
     if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
-    bet.status = result;
-    bet.settledAt = new Date().toISOString();
-    bet.settlementOutcome = result === 'won' ? bet.outcome : result === 'lost' ? ({ home: 'away', away: 'home', draw: null }[bet.outcome] || null) : null;
-    bet.finalScore = bet.finalScore || (result === 'void' ? '—' : 'Final');
-    bet.settlementReason = result === 'won' ? 'Official demo result recorded' : result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : 'Cash-out accepted in demo controls';
-    const credit = result === 'won' ? bet.potentialReturn : result === 'void' ? bet.stake : result === 'cashed_out' ? Math.round(bet.stake * .9 * 100) / 100 : 0;
-    if (result === 'cashed_out') bet.returnedAmount = credit;
-    if (credit > 0) {
-      state.user.balance = Math.round((state.user.balance + credit) * 100) / 100;
-      state.transactions = [{
-        id: `TX-${Date.now().toString(36).toUpperCase()}`, betId: bet.id, type: result === 'won' ? 'winnings' : 'refund',
-        label: result === 'won' ? `${bet.selectionLabel} winnings` : result === 'cashed_out' ? `${bet.selectionLabel} cash-out return` : `${bet.selectionLabel} void return`, amount: credit,
-        fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: bet.settledAt, processedAt: bet.settledAt,
-        description: result === 'won' ? 'Winnings credited after demo settlement.' : result === 'cashed_out' ? 'Demo cash-out value returned before final settlement.' : 'Stake returned after a void settlement.',
-      }, ...state.transactions];
+    const settledAt = new Date().toISOString();
+    const domainBet = {
+      ...bet,
+      status: bet.domainStatus || (bet.status === 'open' ? 'accepted' : bet.status),
+      stakeMinor: bet.stakeMinor ?? toMinorUnits(bet.stake),
+      potentialReturnMinor: bet.potentialReturnMinor ?? toMinorUnits(bet.potentialReturn),
+    };
+    try {
+      const settled = settleBetApplication({
+        bet: domainBet,
+        result,
+        balance: state.user.balance,
+        existingLedger: state.transactions,
+        idFactory: demoIdFactory,
+        now: settledAt,
+        reason: result === 'won' || result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : result === 'cancelled' ? 'Event cancelled in demo controls' : 'Cash-out accepted in demo controls',
+      });
+      const nextBet = {
+        ...bet,
+        ...settled.bet,
+        status: settled.bet.status,
+        domainStatus: settled.bet.status,
+        stake: fromMinorUnits(settled.bet.stakeMinor),
+        potentialReturn: fromMinorUnits(settled.bet.potentialReturnMinor),
+        settledAt: settled.bet.settledAt,
+        settlementOutcome: result === 'won' ? bet.outcome : result === 'lost' ? ({ home: 'away', away: 'home', draw: null }[bet.outcome] || null) : null,
+        finalScore: bet.finalScore || (result === 'void' ? '—' : 'Final'),
+        settlementReason: settled.bet.settlementReason,
+        ...(result === 'cashed_out' ? { returnedAmount: fromMinorUnits(settled.settlement.creditMinor) } : {}),
+      };
+      state.user.balance = settled.balance;
+      state.bets = state.bets.map((item) => item.id === bet.id ? nextBet : item);
+      if (settled.ledgerEntry) {
+        state.transactions = [{
+          id: settled.ledgerEntry.id, betId: bet.id, type: settled.ledgerEntry.type,
+          label: result === 'won' ? `${bet.selectionLabel} winnings` : result === 'cashed_out' ? `${bet.selectionLabel} cash-out return` : `${bet.selectionLabel} void return`, amount: fromMinorUnits(settled.ledgerEntry.amountMinor),
+          amountMinor: settled.ledgerEntry.amountMinor, balanceAfterMinor: settled.ledgerEntry.balanceAfterMinor,
+          fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: settled.ledgerEntry.createdAt, processedAt: settled.ledgerEntry.createdAt,
+          description: settled.ledgerEntry.description,
+        }, ...state.transactions];
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'The demo settlement could not be recorded.');
+      return;
     }
     state.betTab = 'settled';
     persistAccountActivity();

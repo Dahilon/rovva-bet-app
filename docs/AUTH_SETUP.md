@@ -2,6 +2,8 @@
 
 Rovva now uses Supabase Auth for Google and Apple sign-in. Phone authentication is intentionally disabled for this phase.
 
+> **Production region reminder:** this development project is in `us-east-1` because the founder is currently building from the United States. Before production launch, evaluate an Africa-based Supabase/AWS deployment and migrate or recreate the project in the closest available African region. Do not treat the current US region as the final data-residency or latency decision.
+
 ## Local configuration
 
 1. Copy `.env.example` to `.env`.

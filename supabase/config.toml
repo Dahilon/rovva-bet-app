@@ -3,6 +3,10 @@
 
 project_id = "rovva-local"
 
+# FUTURE PRODUCTION REMINDER: this hosted development project is in us-east-1.
+# Before launch, choose the closest available African region and migrate/recreate
+# the hosted project after validating data-residency, latency, and compliance needs.
+
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:5175"

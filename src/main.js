@@ -1,12 +1,11 @@
 import './style.css';
 import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
-import { createQuote, getEvents, placeBet as placeBetWithBackend } from './api/client.js';
+import { createQuote, getBets, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend } from './api/client.js';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
-import { fromMinorUnits, toMinorUnits } from './domain/money.js';
-import { settleBetApplication } from './application/settleBet.js';
+import { fromMinorUnits } from './domain/money.js';
 
 const app = document.querySelector('#app');
 const demoIdFactory = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -15,42 +14,6 @@ const safeJson = (key, fallback) => {
 };
 const savedTicket = safeJson('rovva-ticket', []);
 const savedSession = safeJson('rovva-session', null);
-const savedBets = safeJson('rovva-bets', []);
-const storedTransactions = safeJson('rovva-transactions', []);
-const demoFundingTransactions = [
-  {
-    id: 'TX-DEMO-DEPOSIT-001', type: 'deposit', label: 'telebirr deposit', amount: 1200, fee: 0,
-    status: 'completed', method: 'telebirr', maskedAccount: 'telebirr •••• 5678',
-    providerReference: 'TBR-DEMO-8F3K2M', createdAt: '2026-09-22T17:14:00.000Z',
-    authorizedAt: '2026-09-22T17:14:05.000Z', processedAt: '2026-09-22T17:14:11.000Z',
-    description: 'Demo wallet funding from an Ethiopian mobile-money account.',
-  },
-  {
-    id: 'TX-DEMO-WITHDRAWAL-001', type: 'withdrawal', label: 'CBE Birr withdrawal', amount: -200, fee: 0,
-    status: 'completed', method: 'CBE Birr', maskedAccount: 'CBE Birr •••• 2041',
-    providerReference: 'CBE-DEMO-47Q1PX', createdAt: '2026-09-23T19:26:00.000Z',
-    authorizedAt: '2026-09-23T19:27:00.000Z', processedAt: '2026-09-23T19:34:00.000Z',
-    description: 'Demo withdrawal sent to a verified Ethiopian mobile wallet.',
-  },
-];
-const migratedTransactions = (Array.isArray(storedTransactions) ? storedTransactions : []).map((transaction) => {
-  const label = String(transaction.label || '').toLowerCase();
-  const type = transaction.type || (label.includes('stake') ? 'bet_stake' : label.includes('winning') ? 'winnings' : label.includes('void') ? 'refund' : transaction.amount >= 0 ? 'adjustment_credit' : 'adjustment_debit');
-  return {
-    fee: 0,
-    status: 'completed',
-    method: ['bet_stake', 'winnings', 'refund'].includes(type) ? 'Rovva wallet' : 'Manual adjustment',
-    providerReference: transaction.betId || transaction.id,
-    processedAt: transaction.createdAt,
-    description: type === 'bet_stake' ? 'Stake reserved for an accepted demo bet.' : type === 'winnings' ? 'Winnings credited after demo settlement.' : type === 'refund' ? 'Stake returned after a void settlement.' : 'Demo wallet adjustment.',
-    ...transaction,
-    type,
-  };
-});
-const existingTransactionIds = new Set(migratedTransactions.map((transaction) => transaction.id));
-const savedTransactions = [...migratedTransactions, ...demoFundingTransactions.filter((transaction) => !existingTransactionIds.has(transaction.id))]
-  .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-localStorage.setItem('rovva-transactions', JSON.stringify(savedTransactions));
 
 const demoGroups = [
   { id: 'group-city', name: 'City Group', tone: 'orange', visibility: 'public', description: 'Addis-based group backing Ethiopian Premier League favorites.', memberCount: 24, code: 'CITY24', winRate: 64, streak: '7-day streak', joined: true, owner: true,
@@ -154,8 +117,11 @@ const state = {
   accountMenuOpen: false,
   paymentModalOpen: false,
   paymentMethod: 'telebirr',
-  bets: Array.isArray(savedBets) ? savedBets : [],
-  transactions: Array.isArray(savedTransactions) ? savedTransactions : [],
+  bets: [],
+  transactions: [],
+  accountWallet: null,
+  accountStatus: 'loading',
+  accountError: '',
   transactionFilter: 'all',
   transactionDetailId: null,
   betReviewOpen: false,
@@ -332,8 +298,6 @@ function setTheme(theme) {
 }
 
 function persistAccountActivity() {
-  localStorage.setItem('rovva-bets', JSON.stringify(state.bets));
-  localStorage.setItem('rovva-transactions', JSON.stringify(state.transactions));
   persistSession();
 }
 
@@ -357,7 +321,62 @@ function persistFollowedMembers() {
 function dataStateTemplate() {
   if (state.dataStatus === 'loading') return '<div class="data-state-banner loading" role="status" aria-live="polite"><span class="loading-dot"></span>Connecting to Rovva backend…</div>';
   if (state.dataStatus === 'error') return `<div class="data-state-banner error" role="alert"><strong>Backend connection required.</strong><span>${escapeHtml(state.dataError || 'The Rovva backend API is unavailable. No local event data is being used.')}</span><button type="button" data-retry-data>Try again</button></div>`;
-  return '';
+  return accountStateTemplate();
+}
+
+function accountStateTemplate() {
+  if (state.accountStatus !== 'error') return '';
+  return `<div class="data-state-banner error" role="alert"><strong>Account data unavailable.</strong><span>${escapeHtml(state.accountError || 'Wallet, bets, and ledger data could not be loaded from the backend.')}</span><button type="button" data-retry-account>Retry account sync</button></div>`;
+}
+
+function mapBackendBet(bet) {
+  const event = eventById(bet.eventId);
+  const selectionLabel = bet.outcome === 'home' ? event?.home : bet.outcome === 'away' ? event?.away : t('Draw');
+  return {
+    ...bet,
+    home: event?.home || 'Home',
+    away: event?.away || 'Away',
+    selectionLabel: selectionLabel || bet.outcome,
+    stake: Number(bet.stake),
+    potentialReturn: Number(bet.potentialReturn),
+    status: bet.status === 'accepted' ? 'open' : bet.status,
+    domainStatus: bet.status,
+  };
+}
+
+function mapBackendLedgerEntry(entry) {
+  const type = entry.type === 'cash_out' ? 'refund' : entry.type;
+  return {
+    ...entry,
+    type,
+    amount: Number(entry.amountMinor) / 100,
+    amountMinor: Number(entry.amountMinor),
+    balanceAfterMinor: Number(entry.balanceAfterMinor),
+    createdAt: entry.createdAt || entry.created_at,
+    processedAt: entry.createdAt || entry.created_at,
+    fee: 0,
+    status: 'completed',
+    method: 'Rovva wallet',
+    providerReference: entry.betId || entry.id,
+    label: entry.description || (type === 'bet_stake' ? 'Bet stake' : type === 'winnings' ? 'Bet winnings' : 'Wallet adjustment'),
+  };
+}
+
+async function loadBackendAccount() {
+  state.accountStatus = 'loading';
+  state.accountError = '';
+  try {
+    const [wallet, bets, ledger] = await Promise.all([getWallet(), getBets(), getLedger()]);
+    state.accountWallet = wallet;
+    state.bets = bets.map(mapBackendBet);
+    state.transactions = ledger.map(mapBackendLedgerEntry);
+    if (state.user) state.user.balance = Number(wallet.balance);
+    state.accountStatus = 'ready';
+  } catch (error) {
+    state.accountStatus = 'error';
+    state.accountError = error instanceof Error ? error.message : 'The backend account API is unavailable.';
+  }
+  render();
 }
 
 async function loadBackendEvents() {
@@ -367,6 +386,9 @@ async function loadBackendEvents() {
   try {
     setEvents(await getEvents());
     state.dataStatus = 'ready';
+    render();
+    await loadBackendAccount();
+    return;
   } catch (error) {
     state.dataStatus = 'error';
     state.dataError = error instanceof Error ? error.message : 'The Rovva backend API is unavailable.';
@@ -675,9 +697,7 @@ function downloadTextFile(filename, contents) {
 }
 
 function signInDemo(provider, identity = '') {
-  const restoredBalance = state.transactions.length
-    ? state.transactions.reduce((total, transaction) => total + Number(transaction.amount || 0), 0)
-    : 1000;
+  const restoredBalance = Number(state.accountWallet?.balance ?? 1000);
   state.user = {
     id: 'rovva-demo-user',
     name: 'Demo Player',
@@ -2756,6 +2776,10 @@ app.addEventListener('click', async (event) => {
     loadBackendEvents();
     return;
   }
+  if (event.target.closest('[data-retry-account]')) {
+    loadBackendAccount();
+    return;
+  }
   if (event.target.closest('[data-mobile-search]')) {
     navigate('/search');
     return;
@@ -2888,16 +2912,7 @@ app.addEventListener('click', async (event) => {
   }
   if (event.target.closest('[data-reset-demo]')) {
     if (!window.confirm('Reset local demo bets and restore the demo wallet?')) return;
-    state.selected = [];
-    state.stake = 0;
-    state.bets = [];
-    state.transactions = [...demoFundingTransactions];
-    state.user.balance = 1000;
-    persistTicket();
-    localStorage.setItem('rovva-bets', JSON.stringify(state.bets));
-    localStorage.setItem('rovva-transactions', JSON.stringify(state.transactions));
-    persistSession();
-    showToast('Local demo account data was reset.');
+    showToast('Demo reset is not available while account data is backend-controlled.');
     return;
   }
   if (event.target.closest('[data-account-menu-back]')) {
@@ -3111,49 +3126,13 @@ app.addEventListener('click', async (event) => {
     const bet = state.bets.find((item) => item.id === settlement.dataset.settleBet);
     const result = settlement.dataset.result;
     if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
-    const settledAt = new Date().toISOString();
-    const domainBet = {
-      ...bet,
-      status: bet.domainStatus || (bet.status === 'open' ? 'accepted' : bet.status),
-      stakeMinor: bet.stakeMinor ?? toMinorUnits(bet.stake),
-      potentialReturnMinor: bet.potentialReturnMinor ?? toMinorUnits(bet.potentialReturn),
-    };
     try {
-      const settled = settleBetApplication({
-        bet: domainBet,
-        result,
-        balance: state.user.balance,
-        existingLedger: state.transactions,
-        idFactory: demoIdFactory,
-        now: settledAt,
-        reason: result === 'won' || result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : result === 'cancelled' ? 'Event cancelled in demo controls' : 'Cash-out accepted in demo controls',
-      });
-      const nextBet = {
-        ...bet,
-        ...settled.bet,
-        status: settled.bet.status,
-        domainStatus: settled.bet.status,
-        stake: fromMinorUnits(settled.bet.stakeMinor),
-        potentialReturn: fromMinorUnits(settled.bet.potentialReturnMinor),
-        settledAt: settled.bet.settledAt,
-        settlementOutcome: result === 'won' ? bet.outcome : result === 'lost' ? ({ home: 'away', away: 'home', draw: null }[bet.outcome] || null) : null,
-        finalScore: bet.finalScore || (result === 'void' ? '—' : 'Final'),
-        settlementReason: settled.bet.settlementReason,
-        ...(result === 'cashed_out' ? { returnedAmount: fromMinorUnits(settled.settlement.creditMinor) } : {}),
-      };
-      state.user.balance = settled.balance;
-      state.bets = state.bets.map((item) => item.id === bet.id ? nextBet : item);
-      if (settled.ledgerEntry) {
-        state.transactions = [{
-          id: settled.ledgerEntry.id, betId: bet.id, type: settled.ledgerEntry.type,
-          label: result === 'won' ? `${bet.selectionLabel} winnings` : result === 'cashed_out' ? `${bet.selectionLabel} cash-out return` : `${bet.selectionLabel} void return`, amount: fromMinorUnits(settled.ledgerEntry.amountMinor),
-          amountMinor: settled.ledgerEntry.amountMinor, balanceAfterMinor: settled.ledgerEntry.balanceAfterMinor,
-          fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: settled.ledgerEntry.createdAt, processedAt: settled.ledgerEntry.createdAt,
-          description: settled.ledgerEntry.description,
-        }, ...state.transactions];
-      }
+      const settled = await settleBetWithBackend({ betId: bet.id, result, reason: result === 'won' || result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : 'Demo settlement control' });
+      state.user.balance = Number(settled.wallet.balance);
+      state.bets = state.bets.map((item) => item.id === bet.id ? mapBackendBet(settled.bet) : item);
+      if (settled.ledgerEntry) state.transactions = [mapBackendLedgerEntry(settled.ledgerEntry), ...state.transactions];
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The demo settlement could not be recorded.');
+      showToast(error instanceof Error ? error.message : 'The backend could not record this settlement.');
       return;
     }
     state.betTab = 'settled';

@@ -44,3 +44,31 @@ export async function placeBet({ eventId, outcome, quoteId, stake, idempotencyKe
   if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid bet response.');
   return payload;
 }
+
+export async function getWallet() {
+  const payload = await request('/api/wallet');
+  if (!payload?.wallet) throw new Error('Backend returned an invalid wallet response.');
+  return payload.wallet;
+}
+
+export async function getBets() {
+  const payload = await request('/api/bets');
+  if (!Array.isArray(payload?.bets)) throw new Error('Backend returned an invalid bets response.');
+  return payload.bets;
+}
+
+export async function getLedger() {
+  const payload = await request('/api/wallet/ledger');
+  if (!Array.isArray(payload?.ledger)) throw new Error('Backend returned an invalid ledger response.');
+  return payload.ledger;
+}
+
+export async function settleBet({ betId, result, reason }) {
+  const payload = await request(`/api/bets/${encodeURIComponent(betId)}/settle`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ result, reason }),
+  });
+  if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid settlement response.');
+  return payload;
+}

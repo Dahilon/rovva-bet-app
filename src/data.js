@@ -1,5 +1,12 @@
-export { events, shelves } from './data/fixtures.js';
-import { events } from './data/fixtures.js';
+import { shelves } from './data/fixtures.js';
+
+export let events = [];
+export { shelves };
+
+export function setEvents(nextEvents) {
+  events = nextEvents.map((event) => ({ ...event, odds: { ...(event.odds || {}) } }));
+  return events;
+}
 
 export const eventById = (id) => events.find((event) => event.id === id);
 
@@ -14,10 +21,6 @@ export const normalizeSelection = (selection = {}) => {
   if (!event) return selection;
   return { ...createSelection(event.id, selection.outcome), ...selection, odds: String(selection.odds ?? event.odds[selection.outcome]) };
 };
-
-import { createMockSportsbookProvider } from './providers/mockSportsbookProvider.js';
-
-export const rovvaDataProvider = createMockSportsbookProvider();
 
 export const outcomeLabel = (key) => ({ home: 'Home win', draw: 'Draw', away: 'Away win' })[key] || key;
 

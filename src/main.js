@@ -1,7 +1,8 @@
 import './style.css';
 import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
-import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, rovvaDataProvider, shelves } from './data.js';
+import { getEvents } from './api/client.js';
+import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
 import { fromMinorUnits, toMinorUnits } from './domain/money.js';
@@ -206,7 +207,7 @@ const state = {
   groupPositionFilter: 'all',
   groupProfitPeriod: '24h',
   followedMembers: Array.isArray(savedFollowedMembers) ? savedFollowedMembers : [],
-  dataStatus: 'ready',
+  dataStatus: 'loading',
   dataError: '',
 };
 
@@ -353,9 +354,23 @@ function persistFollowedMembers() {
 }
 
 function dataStateTemplate() {
-  if (state.dataStatus === 'loading') return '<div class="data-state-banner loading" role="status" aria-live="polite"><span class="loading-dot"></span>Loading saved demo data…</div>';
-  if (state.dataStatus === 'error') return `<div class="data-state-banner error" role="alert"><strong>We could not load this demo view.</strong><span>${escapeHtml(state.dataError || 'The local data source returned an unexpected response.')}</span><button type="button" data-retry-data>Try again</button></div>`;
+  if (state.dataStatus === 'loading') return '<div class="data-state-banner loading" role="status" aria-live="polite"><span class="loading-dot"></span>Connecting to Rovva backend…</div>';
+  if (state.dataStatus === 'error') return `<div class="data-state-banner error" role="alert"><strong>Backend connection required.</strong><span>${escapeHtml(state.dataError || 'The Rovva backend API is unavailable. No local event data is being used.')}</span><button type="button" data-retry-data>Try again</button></div>`;
   return '';
+}
+
+async function loadBackendEvents() {
+  state.dataStatus = 'loading';
+  state.dataError = '';
+  render();
+  try {
+    setEvents(await getEvents());
+    state.dataStatus = 'ready';
+  } catch (error) {
+    state.dataStatus = 'error';
+    state.dataError = error instanceof Error ? error.message : 'The Rovva backend API is unavailable.';
+  }
+  render();
 }
 
 function memberKey(groupId, memberId) {
@@ -2694,7 +2709,7 @@ function render(preserveScroll = true) {
   document.title = `Rovva — ${currentPath() === '/' ? 'Sports, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
   let page = '';
   try {
-    page = routeTemplate();
+    page = state.dataStatus === 'ready' ? routeTemplate() : '';
   } catch (error) {
     console.error('Rovva render error', error);
     state.dataStatus = 'error';
@@ -2702,7 +2717,7 @@ function render(preserveScroll = true) {
     page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
-  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · showing saved synthetic data</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${mobileBetSlipTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
+  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast" role="status">${escapeHtml(state.toast)}</div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
   document.body.classList.toggle('squad-workspace-active', currentPath().startsWith('/social/group/'));
   document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException) || Boolean(state.groupInviteOpen) || Boolean(state.shareComposer) || state.squadInviteOpen || Boolean(state.squadFriendsOpen) || Boolean(state.groupInviteSheetOpen) || Boolean(state.positionSharingPickerOpen) || Boolean(state.squadNameEditorOpen));
@@ -2737,17 +2752,7 @@ function render(preserveScroll = true) {
 
 app.addEventListener('click', (event) => {
   if (event.target.closest('[data-retry-data]')) {
-    state.dataStatus = 'loading';
-    state.dataError = '';
-    render();
-    Promise.resolve().then(() => rovvaDataProvider.getEvents()).then(() => {
-      state.dataStatus = 'ready';
-      render();
-    }).catch(() => {
-      state.dataStatus = 'error';
-      state.dataError = 'The configured demo provider is unavailable.';
-      render();
-    });
+    loadBackendEvents();
     return;
   }
   if (event.target.closest('[data-mobile-search]')) {
@@ -4220,3 +4225,4 @@ window.addEventListener('offline', () => { state.online = false; render(); });
 syncSportsFilterFromRoute();
 persistTicket();
 render(false);
+loadBackendEvents();

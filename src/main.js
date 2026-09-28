@@ -1,12 +1,11 @@
 import './style.css';
 import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
-import { getEvents } from './api/client.js';
+import { createQuote, getEvents, placeBet as placeBetWithBackend } from './api/client.js';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { mountAccountChart, mountProbabilityChart } from './eventChart.js';
 import { fromMinorUnits, toMinorUnits } from './domain/money.js';
-import { placeBet as placeBetApplication } from './application/placeBet.js';
 import { settleBetApplication } from './application/settleBet.js';
 
 const app = document.querySelector('#app');
@@ -161,6 +160,8 @@ const state = {
   transactionDetailId: null,
   betReviewOpen: false,
   betIdempotencyKey: null,
+  betSubmitting: false,
+  betQuote: null,
   receipt: null,
   betException: null,
   betExceptionReturnPath: null,
@@ -973,7 +974,7 @@ function betFlowModalTemplate() {
       <div class="bet-review-pick"><div><small>Match result</small><strong>${escapeHtml(selectionLabel)}</strong></div><b>${Number(selection.odds).toFixed(2)}x</b></div>
       <dl><div><dt>Stake</dt><dd>${currency(state.stake)}</dd></div><div><dt>Potential return</dt><dd>${currency(potentialReturn)}</dd></div><div><dt>Balance after stake</dt><dd>${currency(state.user.balance - state.stake)}</dd></div><div><dt>Event status</dt><dd>${escapeHtml(event?.status === 'live' ? 'Live' : 'Scheduled')}</dd></div></dl>
       <p class="bet-review-note">The displayed odds will be recorded on the demo receipt and will not change after confirmation.</p>
-      <button class="bet-flow-primary bet-review-primary" type="button" data-confirm-bet>Confirm ${currency(state.stake)} bet</button>
+      <button class="bet-flow-primary bet-review-primary" type="button" data-confirm-bet ${state.betSubmitting ? 'disabled' : ''}>${state.betSubmitting ? 'Confirming…' : `Confirm ${currency(state.stake)} bet`}</button>
       <button class="bet-flow-secondary" type="button" data-close-bet-review>Go back</button>
       <small>Fake ETB only. No deposit, withdrawal or real-money wager is involved.</small>
     </section>
@@ -2750,7 +2751,7 @@ function render(preserveScroll = true) {
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
-app.addEventListener('click', (event) => {
+app.addEventListener('click', async (event) => {
   if (event.target.closest('[data-retry-data]')) {
     loadBackendEvents();
     return;
@@ -2962,63 +2963,60 @@ app.addEventListener('click', (event) => {
     return;
   }
   if (event.target.closest('[data-confirm-bet]')) {
+    if (state.betSubmitting) return;
     const selection = state.selected.at(-1);
     if (!selection || !state.user || state.stake <= 0 || state.stake > state.user.balance) {
       state.betReviewOpen = false;
       showToast('The demo bet could not be confirmed. Check the selection, stake and balance.');
       return;
     }
-    const acceptedAt = new Date().toISOString();
     const selectionLabel = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : t('Draw');
     const idempotencyKey = state.betIdempotencyKey || (state.betIdempotencyKey = demoIdFactory('IDEMP'));
+    state.betSubmitting = true;
+    render();
     try {
-      const placed = placeBetApplication({
-        selection,
-        stake: state.stake,
-        availableBalance: state.user.balance,
-        existingBets: state.bets,
-        existingLedger: state.transactions,
-        idFactory: demoIdFactory,
-        idempotencyKey,
-        now: acceptedAt,
-      });
-      if (placed.duplicate) {
-        state.betReviewOpen = false;
-        state.receipt = { ...placed.bet, receiptMode: 'confirmed' };
-        render();
-        showToast('That demo bet was already accepted.');
-        return;
-      }
+      const quote = await createQuote({ eventId: selection.eventId, outcome: selection.outcome });
+      selection.odds = String(quote.odds);
+      state.betQuote = quote;
+      const placed = await placeBetWithBackend({ eventId: selection.eventId, outcome: selection.outcome, quoteId: quote.id, stake: state.stake, idempotencyKey });
       const domainBet = placed.bet;
       const bet = {
         id: domainBet.id,
         idempotencyKey: domainBet.idempotencyKey,
         eventId: domainBet.eventId,
-        home: selection.home,
-        away: selection.away,
+        home: selection.home || eventById(domainBet.eventId)?.home || 'Home',
+        away: selection.away || eventById(domainBet.eventId)?.away || 'Away',
         outcome: domainBet.outcome,
         selectionLabel,
         odds: domainBet.odds,
-        stake: fromMinorUnits(domainBet.stakeMinor),
+        stake: Number(domainBet.stake),
         stakeMinor: domainBet.stakeMinor,
-        potentialReturn: fromMinorUnits(domainBet.potentialReturnMinor),
+        potentialReturn: Number(domainBet.potentialReturn),
         potentialReturnMinor: domainBet.potentialReturnMinor,
         status: 'open',
         domainStatus: domainBet.status,
         acceptedAt: domainBet.acceptedAt,
-        balanceAfter: placed.balance,
+        balanceAfter: placed.wallet.balance,
       };
-      state.user.balance = placed.balance;
-      state.bets = [bet, ...state.bets];
-      state.transactions = [{
-        id: placed.ledgerEntry.id, betId: bet.id, type: placed.ledgerEntry.type, label: `${bet.selectionLabel} stake`, amount: fromMinorUnits(placed.ledgerEntry.amountMinor),
-        fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: placed.ledgerEntry.createdAt, processedAt: placed.ledgerEntry.createdAt,
-        amountMinor: placed.ledgerEntry.amountMinor, balanceAfterMinor: placed.ledgerEntry.balanceAfterMinor,
-        description: placed.ledgerEntry.description,
-      }, ...state.transactions];
+      state.user.balance = Number(placed.wallet.balance);
+      if (placed.duplicate) {
+        state.bets = state.bets.some((item) => item.id === bet.id) ? state.bets : [bet, ...state.bets];
+        showToast('That demo bet was already accepted.');
+      } else {
+        state.bets = [bet, ...state.bets];
+        if (placed.ledgerEntry) {
+          state.transactions = [{
+            id: placed.ledgerEntry.id, betId: bet.id, type: placed.ledgerEntry.type, label: `${bet.selectionLabel} stake`, amount: fromMinorUnits(placed.ledgerEntry.amountMinor),
+            fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: placed.ledgerEntry.createdAt, processedAt: placed.ledgerEntry.createdAt,
+            amountMinor: placed.ledgerEntry.amountMinor, balanceAfterMinor: placed.ledgerEntry.balanceAfterMinor,
+            description: placed.ledgerEntry.description,
+          }, ...state.transactions];
+        }
+      }
     } catch (error) {
+      state.betSubmitting = false;
       state.betReviewOpen = false;
-      showToast(error instanceof Error ? error.message : 'The demo bet could not be confirmed.');
+      showToast(error instanceof Error ? error.message : 'The backend could not confirm this bet.');
       render();
       return;
     }
@@ -3026,6 +3024,8 @@ app.addEventListener('click', (event) => {
     state.focusedMarket = null;
     state.stake = 0;
     state.betIdempotencyKey = null;
+    state.betSubmitting = false;
+    state.betQuote = null;
     state.betReviewOpen = false;
     state.receipt = { ...bet, receiptMode: 'confirmed' };
     persistTicket();

@@ -18,3 +18,29 @@ export async function getEvents() {
   if (!Array.isArray(payload?.events)) throw new Error('Backend returned an invalid events response.');
   return payload.events;
 }
+
+export async function getMarkets(eventId) {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/markets`);
+  if (!Array.isArray(payload?.markets)) throw new Error('Backend returned an invalid markets response.');
+  return payload.markets;
+}
+
+export async function createQuote({ eventId, outcome }) {
+  const payload = await request('/api/quotes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventId, outcome }),
+  });
+  if (!payload?.quote?.id) throw new Error('Backend returned an invalid quote response.');
+  return payload.quote;
+}
+
+export async function placeBet({ eventId, outcome, quoteId, stake, idempotencyKey }) {
+  const payload = await request('/api/bets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ eventId, outcome, quoteId, stake, idempotencyKey }),
+  });
+  if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid bet response.');
+  return payload;
+}

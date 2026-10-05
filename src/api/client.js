@@ -17,6 +17,9 @@ async function request(path, options = {}) {
 
 export const apiBaseUrl = API_BASE_URL;
 
+export const getReplay = () => request('/api/replay');
+export const controlReplay = body => request('/api/replay/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
 export async function getEvents() {
   const payload = await request('/api/events');
   if (!Array.isArray(payload?.events)) throw new Error('Backend returned an invalid events response.');
@@ -29,21 +32,21 @@ export async function getMarkets(eventId) {
   return payload.markets;
 }
 
-export async function createQuote({ eventId, outcome }) {
+export async function createQuote({ eventId, outcome, clientAttemptId, displayedSelection, displayedOdds }) {
   const payload = await request('/api/quotes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eventId, outcome }),
+    body: JSON.stringify({ eventId, outcome, clientAttemptId, displayedSelection, displayedOdds }),
   });
   if (!payload?.quote?.id) throw new Error('Backend returned an invalid quote response.');
   return payload.quote;
 }
 
-export async function placeBet({ eventId, outcome, quoteId, stake, idempotencyKey }) {
+export async function placeBet({ eventId, outcome, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }) {
   const payload = await request('/api/bets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify({ eventId, outcome, quoteId, stake, idempotencyKey }),
+    body: JSON.stringify({ eventId, outcome, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }),
   });
   if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid bet response.');
   return payload;
@@ -65,6 +68,76 @@ export async function getLedger() {
   const payload = await request('/api/wallet/ledger');
   if (!Array.isArray(payload?.ledger)) throw new Error('Backend returned an invalid ledger response.');
   return payload.ledger;
+}
+
+export async function getSquads() {
+  const payload = await request('/api/squads');
+  if (!Array.isArray(payload?.squads)) throw new Error('Backend returned an invalid squads response.');
+  return payload.squads;
+}
+
+export async function createSquad({ name, description, visibility, avatarUrl, positionSharingMode }) {
+  const payload = await request('/api/squads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, description, visibility, avatarUrl, positionSharingMode }),
+  });
+  if (!payload?.squad?.id) throw new Error('Backend returned an invalid squad response.');
+  return payload.squad;
+}
+
+export async function getSquadMembers(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/members`);
+  if (!Array.isArray(payload?.members)) throw new Error('Backend returned an invalid squad members response.');
+  return payload.members;
+}
+
+export async function getSquadChat(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat`);
+  if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid squad chat response.');
+  return payload.messages;
+}
+
+export async function postSquadChat(squadId, { body, betId } = {}) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body, betId }),
+  });
+  if (!payload?.message?.id) throw new Error('Backend returned an invalid squad message response.');
+  return payload.message;
+}
+
+export async function getSquadPositions(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/positions`);
+  if (!Array.isArray(payload?.positions)) throw new Error('Backend returned an invalid squad positions response.');
+  return payload.positions;
+}
+
+export async function shareSquadPosition(squadId, betId, body = 'Shared a position with the squad.') {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/positions/${encodeURIComponent(betId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+  });
+  if (!payload?.message?.id) throw new Error('Backend returned an invalid shared position response.');
+  return payload.message;
+}
+
+export async function createSquadInvite(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/invites`, { method: 'POST' });
+  if (!payload?.invite?.code) throw new Error('Backend returned an invalid invite response.');
+  return payload.invite;
+}
+
+export async function joinSquad(code) {
+  const payload = await request('/api/squads/join', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  if (!payload?.squad?.id) throw new Error('Backend returned an invalid squad response.');
+  return payload.squad;
 }
 
 export async function settleBet({ betId, result, reason }) {

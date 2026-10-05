@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev:replay": "node scripts/dev-replay.mjs",
+    "dev": "node scripts/dev-all.mjs",
+    "dev:frontend": "vite --host 127.0.0.1",
     "test": "node --test",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1"

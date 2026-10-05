@@ -388,3 +388,4 @@ The State Lab now tests whether the product remains understandable when conditio
 - [Sportsbook Simulation Build Roadmap](SPORTSBOOK_SIMULATION_BUILD_ROADMAP.md)
 - [Desktop App Shell Specification](ROVVA_DESKTOP_APP_SHELL_SPEC.md)
 - [Odds History Data Notes](ODDS_HISTORY_DATA.md)
+- [Rovva System Roadmap](ROVVA_SYSTEM_ROADMAP.md) — the ordered plan covering both the frontend and the `rovva-bet-backend` repo now that real backend work has started

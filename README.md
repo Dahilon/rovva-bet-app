@@ -2,7 +2,21 @@
 
 This is an original sportsbook-first interface prototype for Rovva. It is intentionally not an exchange: there are no order books, shares, wallets, crypto, live settlement, deposits, or real-money wagering.
 
-The match cards use synthetic data so the product experience can be tested before licensing, approved payment rails, identity checks, and licensed sports-data contracts are selected.
+Match data depends on backend mode: synthetic fixtures, the existing odds feed,
+or recorded sportsbook history. Execution remains fake-money-only.
+
+## Recorded sports replay (2026-10-02)
+
+Stop previous local app servers, then run `npm run dev:replay` here to start both
+frontend and historical backend without Docker or Supabase. Open
+`http://127.0.0.1:5173/demo/states`, select a fixture, start a new run, and open its
+match page. Use Skip Login to test bets with a separate fake-money wallet.
+
+The local archive currently contains 12 playable fixtures from 13 imports.
+Charts use recorded odds, not generated movement. OddsPapi remains replaceable.
+See [implementation and verification](../rovva-bet-backend/docs/HISTORICAL_REPLAY_IMPLEMENTATION.md)
+and [milestone log](docs/IMPLEMENTATION_TIMELINE.md). Logos still require a successful
+`npm run assets:import` in the backend; unavailable badges fall back to initials.
 
 ## Run locally
 
@@ -19,7 +33,9 @@ Run the automated domain and API tests with:
 npm test
 ```
 
-The backend is maintained in the separate `rovva-bet-backend` repository. It owns PostgreSQL, migrations, transactions, API routes, provider adapters, and backend tests. The frontend will be switched to that API in the next integration phase.
+The backend is maintained in the sibling `rovva-bet-backend` directory. It owns PostgreSQL, migrations, transactions, API routes, provider adapters, and backend tests. `npm run dev` starts it automatically; use `npm run dev:frontend` for frontend-only work.
+
+For complete project setup, database lifecycle, service verification, and the Docker-free fallback, see the repository-level [`README.md`](../README.md).
 
 ## Research boundary
 

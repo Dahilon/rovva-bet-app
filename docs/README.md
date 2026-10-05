@@ -1,8 +1,19 @@
 # Product and Engineering Context
 
+Read [CURRENT_STATE_AND_RECOVERY_PLAN.md](CURRENT_STATE_AND_RECOVERY_PLAN.md) for the 4 October code-and-test audit, current verification failure, concrete integration gaps, and prioritized repairs. Its fresh test results take precedence over older completion claims; it supplements the build/own/buy strategy below.
+
+Read [IMPLEMENTATION_TIMELINE.md](IMPLEMENTATION_TIMELINE.md) first for dated,
+verified milestones, including the historical sportsbook replay build.
+
 For the current product status, completed interface work, missing screens, completion criteria, and recommended next steps, read [ROVVA_PRODUCT_SKELETON_STATUS.md](ROVVA_PRODUCT_SKELETON_STATUS.md). Treat it as the living progress reference and update it after meaningful product milestones.
 
+Now that a real backend (`rovva-bet-backend`) exists alongside the frontend, read [ROVVA_SYSTEM_ROADMAP.md](ROVVA_SYSTEM_ROADMAP.md) for the historical, ordered plan covering both repositories — auth, multi-tenancy, the Groups/Squads API, real odds, settlement automation, real-time updates, admin/audit tooling, production hardening, payments, and licensing. Its 28 September status snapshot is superseded by the implementation timeline and the current build/own/buy plan below.
+
 Before making material product or backend decisions, read [SPORTSBOOK_SIMULATION_BUILD_ROADMAP.md](SPORTSBOOK_SIMULATION_BUILD_ROADMAP.md). It is the VS Code-friendly source copy. The original [Word document](SPORTSBOOK_SIMULATION_BUILD_ROADMAP.docx) is retained as the formatted reference.
+
+Read [ETHIOPIA_PRODUCT_INTENT_AND_FREE_DATA.md](ETHIOPIA_PRODUCT_INTENT_AND_FREE_DATA.md) for the current product intent, the global sports-data scope with an Ethiopia-focused launch, the local fake-money/replay boundary, researched no-cost sports-data and odds options, and the modular supplier strategy. It records that the goal is full operational rehearsal before launch—not small-user demand validation—and that a full white-label is not the default.
+
+Read [BUILD_OWN_BUY_LAUNCH_PLAN.md](BUILD_OWN_BUY_LAUNCH_PLAN.md) for the current, dependency-ordered build/own/buy decision: what Rovva controls, how to test each capability in fake-money development, what to procure for a possible licensed launch, and the explicit real-money activation gates. Use its exit criteria for new work; older roadmap status snapshots are historical.
 
 Before changing the public web shell, navigation, market shelves, cards, right rail, or footer, read [ROVVA_DESKTOP_APP_SHELL_SPEC.md](ROVVA_DESKTOP_APP_SHELL_SPEC.md). It records the desktop reference inspection, translates the useful interaction patterns into Rovva's sportsbook model, and includes an implementation prompt and acceptance checklist.
 

@@ -2,6 +2,7 @@ import './style.css';
 import { getReplay, controlReplay, apiBaseUrl } from './api/client.js';
 import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
+import { pollDelayMs } from './domain/pollPolicy.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -280,6 +281,7 @@ let mountedChartRange = null;
 let positionRefreshTimer = null;
 let lastReplayAccountRefreshAt = 0;
 
+let unchangedPolls = 0;
 const bettingExceptionStates = [
   { id: 'odds-changed', label: 'Odds changed', tag: 'Review required', title: 'The odds changed', detail: 'The price moved before acceptance. Your original selection is still safe, but you must review the updated odds before continuing.', primary: 'Accept updated odds', secondary: 'Keep selection and close' },
   { id: 'market-suspended', label: 'Market suspended', tag: 'Temporarily unavailable', title: 'This market is temporarily suspended', detail: 'Live markets can pause while an important moment is being verified. Try again when the market reopens.', primary: 'Choose another market', secondary: 'Keep watching' },
@@ -967,6 +969,7 @@ async function refreshPositions() {
       const focusValue = canRestoreFocus && 'value' in focused ? focused.value : null;
       let selectionStart = null;
       let selectionEnd = null;
+      unchangedPolls = marketChanged ? 0 : unchangedPolls + 1;
       try { selectionStart = focused.selectionStart; selectionEnd = focused.selectionEnd; } catch {}
       if (!state.shareComposer) {
         render();
@@ -993,9 +996,19 @@ async function refreshPositions() {
 
 function schedulePositionRefresh() {
   window.clearTimeout(positionRefreshTimer);
-  const delay = document.hidden ? 10_000 : replayInfo?.enabled ? 1_000 : 10_000;
+  const connection = navigator.connection || {};
+  const delay = pollDelayMs({
+    hidden: document.hidden,
+    online: state.online,
+    replay: Boolean(replayInfo?.enabled),
+    saveData: Boolean(connection.saveData),
+    effectiveType: connection.effectiveType || '',
+    unchangedPolls,
+    quiet: !openEventId() && !events.some((event) => event.status === 'live'),
+  });
+  if (delay === null) return; // hidden or offline: resumes from the visibility/online handlers
   positionRefreshTimer = window.setTimeout(async () => {
-      await refreshPositions();
+    await refreshPositions();
     schedulePositionRefresh();
   }, delay);
 }
@@ -5338,7 +5351,7 @@ app.addEventListener('focusin', (event) => {
 
 window.addEventListener('popstate', () => { syncSportsFilterFromRoute(); render(false); });
 window.addEventListener('scroll', () => document.querySelector('[data-header]')?.classList.toggle('scrolled', window.scrollY > 4), { passive: true });
-window.addEventListener('online', () => { state.online = true; render(); });
+window.addEventListener('online', () => { state.online = true; schedulePositionRefresh(); render(); });
 window.addEventListener('offline', () => { state.online = false; render(); });
 
 syncSportsFilterFromRoute();
@@ -5349,7 +5362,7 @@ loadBackendSquads();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshPositions();
+  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); }
   schedulePositionRefresh();
 });
 
@@ -5357,3 +5370,4 @@ document.addEventListener('visibilitychange', () => {
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 }
+navigator.connection?.addEventListener?.('change', schedulePositionRefresh);

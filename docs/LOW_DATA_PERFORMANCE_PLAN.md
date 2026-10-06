@@ -31,7 +31,7 @@ Rovva stays visually rich but must be fast and cheap on 3G (2G as graceful degra
 
 **1. Done (6 Oct).** First-load JS 200 → ~82 kB gzip. Brotli/gzip API responses; lazy chart library; lazy Supabase SDK; offline app-shell service worker (never caches odds/wallet/API data).
 
-**2. Data diet.** Split list from detail (cards get teams, status, score, three odds, ~20-point sparkline; full history/markets/events load on the match page). Downsample history by chart range. Polling policy: pause when hidden, slow on 2G/Save-Data, back off when unchanged. ETag/304, later a delta update stream. Trim unused fields.
+**2. Data diet (first pass done 6 Oct).** Done: list/detail split (`/api/events?view=list`), history rounded to 2 decimals and downsampled for the list, ETag/304 on public event data, small cached WebP team logos (`?w=128`). Still open: polling policy (pause when hidden is in place, but no Save-Data/2G slowdown or backoff when unchanged), delta update stream, trimming remaining unused fields. Original scope:  Split list from detail (cards get teams, status, score, three odds, ~20-point sparkline; full history/markets/events load on the match page). Downsample history by chart range. Polling policy: pause when hidden, slow on 2G/Save-Data, back off when unchanged. ETag/304, later a delta update stream. Trim unused fields.
 
 **3. Code and CSS diet.** Split `main.js` by route; keep replay/demo tooling out of production. Split CSS into critical plus per-route. Reduce render cost: `content-visibility`, pause off-screen animation/carousel, review backdrop-filter and animation rules.
 
@@ -62,3 +62,14 @@ Transfer is measured for ~8 s after the page is ready. What it showed:
 2. **One team logo is 128 kB** (`/api/team-assets/...`). Logos need resizing/WebP and sensible cache headers.
 3. **Caveat:** the backend that was running during the benchmark started before API compression was added, so those `/api/events` sizes are uncompressed. Restart the backend and re-run to see the compressed figure before judging the data size. Replay mode also polls faster (about every 1 s) than the normal 10 s.
 4. First visit on this profile is bound by the 280 kB entry bundle and the lazy chunks (chart 58 kB, auth SDK 59 kB), plus ~2 s of CPU at 4x slowdown.
+
+## After Phase 2 first pass (6 Oct 2026, same benchmark, compressed backend)
+
+| Visit | Ready | Transferred (before → after) | Requests |
+|---|---|---|---|
+| Home, first | 2.5 s | 600 → **260 kB** | 20 |
+| Home, repeat | 0.1 s | 226 → **7 kB** | 20 |
+| Match + graph, first | 4.7 s | 640 → **271 kB** | 26 |
+| Match + graph, repeat | 1.5 s | 226 → **19 kB** | 26 |
+
+The "before" run used a backend started before API compression, so the improvement combines compression, the slim list, ETag and logo thumbnails. Per-item: events list 12.8 kB → 1.9 kB brotli (the full single-match detail is 7 kB); a team logo 130 kB → 7 kB. What still dominates a first visit is the 84 kB app bundle plus the chart (58 kB) and auth (58 kB) chunks, so Phase 3 (route splitting, CSS) is next. Request count is still 20-26 per visit.

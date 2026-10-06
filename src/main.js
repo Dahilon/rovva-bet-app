@@ -6,7 +6,7 @@ import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
-import { createQuote, getBets, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend, getSquads, getSquadChat, getSquadMembers, getSquadPositions, postSquadChat, shareSquadPosition, createSquad as createSquadWithBackend, createSquadInvite as createSquadInviteWithBackend, joinSquad as joinSquadWithBackend } from './api/client.js';
+import { createQuote, getBets, getEvent, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend, getSquads, getSquadChat, getSquadMembers, getSquadPositions, postSquadChat, shareSquadPosition, createSquad as createSquadWithBackend, createSquadInvite as createSquadInviteWithBackend, joinSquad as joinSquadWithBackend } from './api/client.js';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
 import { translate } from './i18n.js';
 import { fromMinorUnits } from './domain/money.js';
@@ -27,7 +27,7 @@ function participantBadge(event, outcome = 'home') {
   if (outcome === 'draw') return '<span class="team-badge tie-marker" role="img" aria-label="Tie">=</span>';
   const name = event?.[outcome] || 'Participant';
   const assetUrl = participantAsset(event, outcome);
-  const url = assetUrl?.startsWith('/api/team-assets/') ? `${apiBaseUrl}${assetUrl}` : assetUrl;
+  const url = assetUrl?.startsWith('/api/team-assets/') ? `${apiBaseUrl}${assetUrl}?w=128` : assetUrl; // small cached WebP; crests display at tens of pixels
   return `<span class="team-badge ${outcome === 'away' ? 'alt' : ''} ${url ? 'has-logo' : ''}">${url ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" loading="lazy" referrerpolicy="no-referrer">` : escapeHtml(name.charAt(0))}</span>`;
 }
 
@@ -505,7 +505,7 @@ async function loadBackendEvents() {
   try {
     replayInfo = await getReplay().catch(() => ({ enabled: false }));
     schedulePositionRefresh();
-    const nextEvents = await getEvents();
+    const nextEvents = await fetchMarketEvents();
     setEvents(nextEvents);
     syncTicketOddsFromMarkets();
     lastMarketSnapshot = marketSnapshot(nextEvents);
@@ -518,6 +518,30 @@ async function loadBackendEvents() {
     state.dataError = error instanceof Error ? error.message : 'The Rovva backend API is unavailable.';
   }
   render();
+}
+
+// Slim list events carry no markets and a downsampled history. The match being viewed is upgraded to its full
+// detail, merged into the same list so cards, slip and chart always read one consistent set.
+const openEventId = () => {
+  const match = /^\/event\/([^/]+)/.exec(currentPath());
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
+};
+async function fetchMarketEvents() {
+  const detailId = openEventId();
+  const [list, detail] = await Promise.all([getEvents(), detailId ? getEvent(detailId).catch(() => null) : null]);
+  return detail ? list.map((event) => (event.id === detail.id ? detail : event)) : list;
+}
+const detailRequests = new Map();
+function ensureEventDetail() {
+  const id = openEventId();
+  if (!id || !eventById(id)?.slim) return;
+  const failedAt = detailRequests.get(id);
+  if (failedAt === 'pending' || (failedAt && Date.now() - failedAt < 15_000)) return;
+  detailRequests.set(id, 'pending');
+  getEvent(id)
+    .then((detail) => { detailRequests.delete(id); setEvents(events.map((event) => (event.id === id ? detail : event))); render(); })
+    .catch(() => { detailRequests.set(id, Date.now()); });
 }
 
 function mapBackendSquad(squad) {
@@ -886,7 +910,7 @@ async function recoverStaleBetPrice(error) {
   const message = error instanceof Error ? error.message : '';
   if (!/odds changed|quote expired/i.test(message)) return false;
   try {
-    const nextEvents = await getEvents();
+    const nextEvents = await fetchMarketEvents();
     setEvents(nextEvents);
     syncTicketOddsFromMarkets();
     lastMarketSnapshot = marketSnapshot(nextEvents);
@@ -907,7 +931,7 @@ async function refreshPositions() {
   try {
     let marketChanged = false;
     try {
-      const nextEvents = await getEvents();
+      const nextEvents = await fetchMarketEvents();
       const signature = marketSnapshot(nextEvents);
       setEvents(nextEvents);
       syncTicketOddsFromMarkets();
@@ -3581,6 +3605,7 @@ function render(preserveScroll = true) {
   app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   app.querySelectorAll('.prediction-market-group').forEach(group => {
     if (openMarketGroupIds.has(group.dataset.marketGroupId)) group.open = true;
+  ensureEventDetail();
   });
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
   document.body.classList.toggle('squad-workspace-active', currentPath().startsWith('/social/group/'));

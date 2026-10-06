@@ -21,10 +21,17 @@ export const apiBaseUrl = API_BASE_URL;
 export const getReplay = () => request('/api/replay');
 export const controlReplay = body => request('/api/replay/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+// The list is polled often, so it asks for the slim card view; a single match's full history and markets come from getEvent.
 export async function getEvents() {
-  const payload = await request('/api/events');
+  const payload = await request('/api/events?view=list');
   if (!Array.isArray(payload?.events)) throw new Error('Backend returned an invalid events response.');
   return payload.events;
+}
+
+export async function getEvent(eventId) {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}`);
+  if (!payload?.event?.id) throw new Error('Backend returned an invalid event response.');
+  return payload.event;
 }
 
 export async function getMarkets(eventId) {

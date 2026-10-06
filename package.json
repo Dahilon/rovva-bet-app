@@ -9,7 +9,9 @@
     "dev:frontend": "vite --host 127.0.0.1",
     "test": "node --test",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "budget": "node scripts/check-budgets.mjs",
+    "perf": "node scripts/perf-bench.mjs"
   },
   "devDependencies": {
     "supabase": "^2.118.0",

@@ -18,7 +18,7 @@ Rovva stays visually rich but must be fast and cheap on 3G (2G as graceful degra
 
 | Metric | Baseline (6 Oct) | Target |
 |---|---|---|
-| First-load JS (gzip) | 59 kB (was 200 kB) | ≤ 60 kB, hold |
+| First-load JS (gzip) | 82 kB (was 200 kB; the chart 58 kB and auth SDK 59 kB now load lazily) | ≤ 60 kB |
 | First screen transfer | ~150 kB + data | ≤ 150 kB |
 | Match page, first visit | not measured | ≤ 300 kB |
 | Repeat visit | not measured | ≤ 30 kB |
@@ -27,9 +27,9 @@ Rovva stays visually rich but must be fast and cheap on 3G (2G as graceful degra
 
 ## Phases
 
-**0. Measure first.** Repeatable benchmark (headless Chrome, Fast/Slow 3G, 4× CPU) reporting bytes, requests, time to interactive, long tasks. Size budgets that fail the build. Record a baseline.
+**0. Measure first (done 6 Oct).** `npm run budget` checks first-load size after a build; `npm run perf [fast3g|slow3g]` runs the throttled browser benchmark (needs `npm run build` and a running backend).  Repeatable benchmark (headless Chrome, Fast/Slow 3G, 4× CPU) reporting bytes, requests, time to interactive, long tasks. Size budgets that fail the build. Record a baseline.
 
-**1. Done (6 Oct).** Brotli/gzip API responses; lazy chart library; lazy Supabase SDK; offline app-shell service worker (never caches odds/wallet/API data).
+**1. Done (6 Oct).** First-load JS 200 → ~82 kB gzip. Brotli/gzip API responses; lazy chart library; lazy Supabase SDK; offline app-shell service worker (never caches odds/wallet/API data).
 
 **2. Data diet.** Split list from detail (cards get teams, status, score, three odds, ~20-point sparkline; full history/markets/events load on the match page). Downsample history by chart range. Polling policy: pause when hidden, slow on 2G/Save-Data, back off when unchanged. ETag/304, later a delta update stream. Trim unused fields.
 
@@ -46,3 +46,19 @@ Rovva stays visually rich but must be fast and cheap on 3G (2G as graceful degra
 ## Order and open decisions
 
 Phase 0 → 2 → 3 → 4; 5–7 after a supplier and real data exist. Decide: Lite mode automatic, manual, or both (recommended: both); whether the server-rendered fallback is needed before launch.
+
+## Baseline (6 Oct 2026, Fast 3G, 4x CPU, 412 px viewport, local replay backend)
+
+| Visit | Ready | Transferred | Requests |
+|---|---|---|---|
+| Home, first | 2.3 s | ~600 kB | 19 |
+| Home, repeat | 0.1 s | ~226 kB | 19 |
+| Match + graph, first | 5.0 s | ~640 kB | 21 |
+| Match + graph, repeat | 1.6 s | ~226 kB | 20 |
+
+Transfer is measured for ~8 s after the page is ready. What it showed:
+
+1. **Polling dominates.** `/api/events` was fetched 4-5 times in that window at ~44 kB each, so even a repeat visit costs ~220 kB, roughly 1 MB or more per minute at this rate. Static assets are nearly free on repeat visits. This is the top Phase 2 target (list/detail split, polling policy, ETag/304, delta updates).
+2. **One team logo is 128 kB** (`/api/team-assets/...`). Logos need resizing/WebP and sensible cache headers.
+3. **Caveat:** the backend that was running during the benchmark started before API compression was added, so those `/api/events` sizes are uncompressed. Restart the backend and re-run to see the compressed figure before judging the data size. Replay mode also polls faster (about every 1 s) than the normal 10 s.
+4. First visit on this profile is bound by the 280 kB entry bundle and the lazy chunks (chart 58 kB, auth SDK 59 kB), plus ~2 s of CPU at 4x slowdown.

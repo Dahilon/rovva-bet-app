@@ -1,8 +1,9 @@
-import { supabase } from '../auth/supabase.js';
+import { getSupabase } from '../auth/supabase.js';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 
 async function request(path, options = {}) {
+  const supabase = await getSupabase();
   const session = supabase ? (await supabase.auth.getSession()).data.session : null;
   const authorization = session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {};
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -32,21 +33,21 @@ export async function getMarkets(eventId) {
   return payload.markets;
 }
 
-export async function createQuote({ eventId, outcome, clientAttemptId, displayedSelection, displayedOdds }) {
+export async function createQuote({ eventId, outcome, marketId, selectionId, clientAttemptId, displayedSelection, displayedOdds }) {
   const payload = await request('/api/quotes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ eventId, outcome, clientAttemptId, displayedSelection, displayedOdds }),
+    body: JSON.stringify({ eventId, outcome, marketId, selectionId, clientAttemptId, displayedSelection, displayedOdds }),
   });
   if (!payload?.quote?.id) throw new Error('Backend returned an invalid quote response.');
   return payload.quote;
 }
 
-export async function placeBet({ eventId, outcome, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }) {
+export async function placeBet({ eventId, outcome, marketId, selectionId, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }) {
   const payload = await request('/api/bets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify({ eventId, outcome, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }),
+    body: JSON.stringify({ eventId, outcome, marketId, selectionId, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }),
   });
   if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid bet response.');
   return payload;

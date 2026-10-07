@@ -239,7 +239,7 @@ const state = {
   campaigns: Array.isArray(savedCampaigns) ? savedCampaigns : [],
   chatTypingGroupId: null,
   liveRoomReactions: {},
-  socialTab: 'discover',
+  socialTab: 'mine', // the Discover tab is switched off: squads are private groups of friends (see socialTemplate)
   groupComposerOpen: false,
   groupInviteOpen: null,
   groupCodeError: '',
@@ -3395,27 +3395,25 @@ function squadMatchChatShelfTemplate() {
   </section>`;
 }
 
+// The Discover tab is commented out for now: Squad is "your groups with your friends".
+// To bring it back: a `data-social-tab="discover"` button next to "My groups", and
+//   const discover = state.groups.filter((group) => !group.joined && group.visibility === 'public');
+//   const list = state.socialTab === 'discover' ? discover : mine;   // ranked by profit like My groups
 function socialTemplate() {
   const mine = state.groups.filter((group) => group.joined);
-  const discover = state.groups.filter((group) => !group.joined && group.visibility === 'public');
-  const list = state.socialTab === 'discover' ? discover : mine;
+  state.socialTab = 'mine';
+  const list = mine;
   const period = state.groupProfitPeriod;
   const ranked = [...list].sort((a, b) => Number(b.profit?.[period] ?? 0) - Number(a.profit?.[period] ?? 0));
-  const emptyState = state.socialTab === 'discover'
-    ? '<p class="social-empty">No more public groups to discover right now.</p>'
-    : '<p class="social-empty">You have not joined a group yet. Create one, or discover a public group to join.</p>';
+  const emptyState = '<p class="social-empty">You have not joined a group yet. Create one, or enter a group code from a friend to join theirs.</p>';
   return `<main id="main-content" class="shell-width simple-page social-page">
     <div class="social-layout">
       <section class="social-main-column">
         ${squadMatchChatShelfTemplate()}
-        <nav class="squad-view-tabs social-tabs" role="tablist" aria-label="Squad tabs">
-      <button type="button" role="tab" aria-selected="${state.socialTab === 'mine'}" class="${state.socialTab === 'mine' ? 'active' : ''}" data-social-tab="mine">My groups${mine.length ? `<b class="squad-position-tab-count">${mine.length}</b>` : ''}</button>
-      <button type="button" role="tab" aria-selected="${state.socialTab === 'discover'}" class="${state.socialTab === 'discover' ? 'active' : ''}" data-social-tab="discover">Discover${discover.length ? `<b class="squad-position-tab-count">${discover.length}</b>` : ''}</button>
-        </nav>
         ${state.groupCodeError ? `<p class="group-code-error">${escapeHtml(state.groupCodeError)}</p>` : ''}
         <section class="social-section social-directory">
       <div class="section-head compact">
-        <div><span>Ranked by demo profit</span><h2>${state.socialTab === 'discover' ? 'Find a group to follow' : 'Your group standings'}</h2></div>
+        <div><span>Ranked by demo profit</span><h2>Your group standings</h2></div>
         <nav class="period-toggle">${['24h', '7d', '30d', 'all'].map((p) => `<button type="button" class="${period === p ? 'active' : ''}" data-group-period="${p}">${p.toUpperCase()}</button>`).join('')}</nav>
       </div>
       <div class="group-leaderboard-list">

@@ -188,3 +188,10 @@ export async function getChatPreviews(eventIds, limit = 12, lang = '') {
   if (!payload?.previews || typeof payload.previews !== 'object') throw new Error('Backend returned an invalid chat preview response.');
   return payload.previews;
 }
+
+// Tells the room "I am typing"; the server shows it to everyone for a few seconds.
+export async function pingMatchChatTyping(eventId, displayName) {
+  try {
+    await fetch(`${API_BASE_URL}/api/events/${encodeURIComponent(eventId)}/chat/typing`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName }) });
+  } catch { /* a missed ping only means the indicator does not show */ }
+}

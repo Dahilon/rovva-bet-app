@@ -3,8 +3,8 @@ import { getReplay, controlReplay, apiBaseUrl } from './api/client.js';
 import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
-import { chatLabel, mergeChatMessages } from './domain/matchChat.js';
-import { getChatPreviews, getMatchChat, getSquadChatPage, postMatchChat } from './api/client.js';
+import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js';
+import { getChatPreviews, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -1704,13 +1704,19 @@ function featuredActivityTemplate(event, step) {
 // Live match chat state: messages come from the backend; sends are shown immediately and confirmed or marked "not sent".
 const matchChats = new Map();
 function matchChatFor(eventId) {
-  if (!matchChats.has(eventId)) matchChats.set(eventId, { messages: [], pending: [], cursor: 0, chatting: 0, status: 'loading' });
+  if (!matchChats.has(eventId)) matchChats.set(eventId, { messages: [], pending: [], cursor: 0, chatting: 0, typing: { names: [], more: 0 }, status: 'loading' });
   return matchChats.get(eventId);
 }
 
 function matchChatItemTemplate(item) {
   const key = item.id || item.clientId;
   return `<div class="featured-activity-item match-chat-item ${item.status === 'sending' ? 'is-sending' : ''}" data-chat-key="${escapeHtml(key)}"><i class="featured-avatar ${avatarGradientClass(item.userId || item.name)}">${escapeHtml(String(item.name || '?').charAt(0).toUpperCase())}</i><span><b>${escapeHtml(item.name || 'Rovva player')}</b><small>${escapeHtml(item.body)}</small>${item.status === 'failed' ? `<button type="button" class="match-chat-failed" data-match-chat-retry="${escapeHtml(item.clientId)}">${t('Not sent · Tap to retry')}</button>` : ''}</span></div>`;
+}
+
+// Who is typing, minus yourself, in the header language.
+function typingLabelFor(chat) {
+  const names = chat.typing.names.filter((name) => name !== state.user?.name);
+  return typingLabel(names, chat.typing.more, state.locale);
 }
 
 function matchChatListTemplate(chat) {
@@ -1725,6 +1731,8 @@ function patchMatchChat(eventId) {
   const chat = matchChatFor(eventId);
   const count = document.querySelector('[data-match-chat-count]');
   if (count) count.textContent = chatLabel(chat.chatting, state.locale);
+  const typingLine = document.querySelector('[data-match-chat-typing]');
+  if (typingLine) typingLine.textContent = typingLabelFor(chat);
   const list = document.querySelector('[data-match-chat-list]');
   if (!list || list.dataset.matchChatList !== eventId) return;
   const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -1745,6 +1753,7 @@ async function pollMatchChat(eventId) {
     chat.messages = mergeChatMessages(chat.messages, payload.messages);
     chat.cursor = Math.max(chat.cursor, Number(payload.cursor) || 0);
     chat.chatting = Number(payload.chatting) || 0;
+    chat.typing = { names: payload.typing?.names || [], more: Number(payload.typing?.more) || 0 };
     chat.status = 'ready';
   } catch {
     if (!chat.messages.length) chat.status = 'error';
@@ -1756,7 +1765,7 @@ function scheduleMatchChat(eventId) {
   window.clearTimeout(matchChatTimer);
   matchChatTimer = null;
   const connection = navigator.connection || {};
-  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 5_000 });
+  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 3_000 });
   if (delay === null || matchChatEventId !== eventId) return; // hidden/offline: resumes from the visibility handler
   matchChatTimer = window.setTimeout(async () => {
     if (!document.hidden) await pollMatchChat(eventId);
@@ -1936,6 +1945,7 @@ function matchChatTemplate(event) {
       <button type="button" data-match-chat-toggle aria-label="${state.matchChatOpen ? 'Collapse' : 'Expand'} chat" aria-expanded="${state.matchChatOpen}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
     </header>
     ${state.matchChatOpen ? `<div class="match-chat-activity match-chat-scroll" data-match-chat-list="${escapeHtml(event.id)}" role="log" aria-live="polite" aria-label="Match chat messages">${matchChatListTemplate(chat)}</div>
+    <div class="match-chat-typing" data-match-chat-typing aria-live="polite">${escapeHtml(typingLabelFor(chat))}</div>
     <form class="match-chat-composer" data-match-chat-form data-event-id="${escapeHtml(event.id)}" aria-label="Send a chat message">
       <div class="match-chat-add-wrap"><button class="match-chat-icon-button" type="button" data-match-chat-add aria-label="Add a match reaction">+</button><div class="match-chat-add-menu" data-match-chat-add-menu hidden><button type="button" data-match-chat-insert="⚽ ">⚽ Football</button><button type="button" data-match-chat-insert="📊 ">📊 Match thought</button></div></div>
       <input name="message" type="text" maxlength="240" autocomplete="off" placeholder="${t('Say something...')}" aria-label="Message" />
@@ -5261,7 +5271,16 @@ app.addEventListener('change', (event) => {
   }
 });
 
+// Tells the room you are typing, at most once every three seconds.
+let lastTypingPing = 0;
+function sendTypingPing(eventId) {
+  if (!state.user || !eventId || Date.now() - lastTypingPing < 3_000) return;
+  lastTypingPing = Date.now();
+  pingMatchChatTyping(eventId, state.user.name);
+}
+
 app.addEventListener('input', (event) => {
+  if (event.target.matches?.('[data-match-chat-form] input[name="message"]')) sendTypingPing(event.target.closest('[data-match-chat-form]')?.dataset.eventId);
   if (event.target.matches('[data-stake]')) {
     state.stake = Math.max(0, Number(event.target.value) || 0);
     persistTicket();

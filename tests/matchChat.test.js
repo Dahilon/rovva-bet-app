@@ -21,3 +21,10 @@ test('the heading tells the truth about how many are chatting', () => {
   assert.equal(chatLabel(1), '1 chatting');
   assert.equal(chatLabel(1500), '1,500 chatting');
 });
+
+test('the heading follows the header language', () => {
+  assert.equal(chatLabel(0, 'am'), 'የጨዋታ ውይይት');
+  assert.equal(chatLabel(35, 'am'), '35 እያወሩ ነው');
+  assert.equal(chatLabel(35, 'en'), '35 chatting');
+  assert.equal(chatLabel(35), '35 chatting');
+});

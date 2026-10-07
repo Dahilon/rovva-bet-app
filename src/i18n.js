@@ -66,6 +66,12 @@ const amharic = {
   'No matches found': 'ምንም ጨዋታ አልተገኘም',
   'Back to home': 'ወደ መነሻ ተመለስ',
   'Page not found': 'ገጹ አልተገኘም',
+  'No messages yet. Be the first to say something.': 'ገና መልእክት የለም። መጀመሪያ እርስዎ ይጻፉ።',
+  'Loading chat…': 'ውይይቱ በመጫን ላይ…',
+  'Chat is unavailable right now.': 'ውይይቱ አሁን አይገኝም።',
+  'Not sent · Tap to retry': 'አልተላከም · እንደገና ለመሞከር ይንኩ',
+  'Say something...': 'የሆነ ነገር ይጻፉ...',
+  'Retry': 'እንደገና ሞክር',
 };
 
 export function translate(locale, text) {

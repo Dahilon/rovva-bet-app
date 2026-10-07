@@ -8,7 +8,8 @@ export function mergeChatMessages(existing = [], incoming = [], limit = CHAT_CAC
   return [...byId.values()].sort((a, b) => a.seq - b.seq).slice(-limit);
 }
 
-export function chatLabel(chatting) {
+export function chatLabel(chatting, locale = 'en') {
   const count = Number(chatting) || 0;
+  if (locale === 'am') return count > 0 ? `${count.toLocaleString('en-US')} እያወሩ ነው` : 'የጨዋታ ውይይት';
   return count > 0 ? `${count.toLocaleString('en-US')} chatting` : 'Match chat';
 }

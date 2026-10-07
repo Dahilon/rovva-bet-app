@@ -107,8 +107,8 @@ export async function getSquadChat(squadId) {
 }
 
 // Squad chat page: the latest messages, or only those newer than `after` (the cursor from the previous call).
-export async function getSquadChatPage(squadId, after = 0) {
-  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat?after=${Number(after) || 0}`);
+export async function getSquadChatPage(squadId, after = 0, lang = '') {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat?after=${Number(after) || 0}${lang ? `&lang=${lang}` : ''}`);
   if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid squad chat response.');
   return payload;
 }
@@ -166,8 +166,8 @@ export async function settleBet({ betId, result, reason }) {
 }
 
 // Match chat: reads are public and only return messages newer than the cursor; posting needs the user's session.
-export async function getMatchChat(eventId, after = 0) {
-  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat?after=${Number(after) || 0}`);
+export async function getMatchChat(eventId, after = 0, lang = '') {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat?after=${Number(after) || 0}${lang ? `&lang=${lang}` : ''}`);
   if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid chat response.');
   return payload;
 }
@@ -183,8 +183,8 @@ export async function postMatchChat(eventId, { body, displayName, betId } = {}) 
 }
 
 // The latest messages for several matches in one request (home featured card).
-export async function getChatPreviews(eventIds, limit = 12) {
-  const payload = await request(`/api/chat/previews?eventIds=${encodeURIComponent(eventIds.join(','))}&limit=${Number(limit) || 12}`);
+export async function getChatPreviews(eventIds, limit = 12, lang = '') {
+  const payload = await request(`/api/chat/previews?eventIds=${encodeURIComponent(eventIds.join(','))}&limit=${Number(limit) || 12}${lang ? `&lang=${lang}` : ''}`);
   if (!payload?.previews || typeof payload.previews !== 'object') throw new Error('Backend returned an invalid chat preview response.');
   return payload.previews;
 }

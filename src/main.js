@@ -633,7 +633,7 @@ function mapBackendChatMessage(group, message) {
 
 async function loadBackendSquadWorkspace(group) {
   try {
-    const [members, chatPage, positions] = await Promise.all([getSquadMembers(group.backendId), getSquadChatPage(group.backendId), getSquadPositions(group.backendId)]);
+    const [members, chatPage, positions] = await Promise.all([getSquadMembers(group.backendId), getSquadChatPage(group.backendId, 0, state.locale), getSquadPositions(group.backendId)]);
     group.members = members.map((member) => ({ id: member.userId, name: member.name || 'Rovva player', handle: member.email ? `@${member.email.split('@')[0]}` : '@rovva-user', pnl: 0 }));
     group.memberCount = group.members.length || group.memberCount;
     group.backendPositions = mapBackendPositions(group, positions);
@@ -1697,7 +1697,7 @@ function featuredActivityTemplate(event, step) {
   const chat = matchChatFor(event.id);
   const body = messages.length
     ? `<div class="featured-activity-window"><div class="featured-activity-track">${Array.from({ length: Math.min(3, messages.length) }, (_, index) => featuredActivityItem(messages[(step + index) % messages.length])).join('')}</div></div>`
-    : `<div class="featured-activity-window"><p class="match-chat-empty" role="status">${chat.status === 'loading' ? 'Loading chat…' : chat.status === 'error' ? 'Chat is unavailable right now.' : 'No messages yet. Be the first to say something.'}</p></div>`;
+    : `<div class="featured-activity-window"><p class="match-chat-empty" role="status">${chat.status === 'loading' ? t('Loading chat…') : chat.status === 'error' ? t('Chat is unavailable right now.') : t('No messages yet. Be the first to say something.')}</p></div>`;
   return `<div class="featured-activity" data-featured-activity="${escapeHtml(event.id)}" aria-label="Live match chat preview">${body}</div>`;
 }
 
@@ -1710,21 +1710,21 @@ function matchChatFor(eventId) {
 
 function matchChatItemTemplate(item) {
   const key = item.id || item.clientId;
-  return `<div class="featured-activity-item match-chat-item ${item.status === 'sending' ? 'is-sending' : ''}" data-chat-key="${escapeHtml(key)}"><i class="featured-avatar ${avatarGradientClass(item.userId || item.name)}">${escapeHtml(String(item.name || '?').charAt(0).toUpperCase())}</i><span><b>${escapeHtml(item.name || 'Rovva player')}</b><small>${escapeHtml(item.body)}</small>${item.status === 'failed' ? `<button type="button" class="match-chat-failed" data-match-chat-retry="${escapeHtml(item.clientId)}">Not sent · Tap to retry</button>` : ''}</span></div>`;
+  return `<div class="featured-activity-item match-chat-item ${item.status === 'sending' ? 'is-sending' : ''}" data-chat-key="${escapeHtml(key)}"><i class="featured-avatar ${avatarGradientClass(item.userId || item.name)}">${escapeHtml(String(item.name || '?').charAt(0).toUpperCase())}</i><span><b>${escapeHtml(item.name || 'Rovva player')}</b><small>${escapeHtml(item.body)}</small>${item.status === 'failed' ? `<button type="button" class="match-chat-failed" data-match-chat-retry="${escapeHtml(item.clientId)}">${t('Not sent · Tap to retry')}</button>` : ''}</span></div>`;
 }
 
 function matchChatListTemplate(chat) {
   const items = [...chat.messages, ...chat.pending];
   if (items.length) return items.map(matchChatItemTemplate).join('');
-  if (chat.status === 'error') return '<p class="match-chat-empty" role="status">Chat is unavailable right now. <button type="button" class="match-chat-failed" data-match-chat-reload>Retry</button></p>';
-  return `<p class="match-chat-empty" role="status">${chat.status === 'loading' ? 'Loading chat…' : 'No messages yet. Be the first to say something.'}</p>`;
+  if (chat.status === 'error') return `<p class="match-chat-empty" role="status">${t('Chat is unavailable right now.')} <button type="button" class="match-chat-failed" data-match-chat-reload>${t('Retry')}</button></p>`;
+  return `<p class="match-chat-empty" role="status">${chat.status === 'loading' ? t('Loading chat…') : t('No messages yet. Be the first to say something.')}</p>`;
 }
 
 // Updates only the chat card in place, so typing in the composer is never interrupted by a full re-render.
 function patchMatchChat(eventId) {
   const chat = matchChatFor(eventId);
   const count = document.querySelector('[data-match-chat-count]');
-  if (count) count.textContent = chatLabel(chat.chatting);
+  if (count) count.textContent = chatLabel(chat.chatting, state.locale);
   const list = document.querySelector('[data-match-chat-list]');
   if (!list || list.dataset.matchChatList !== eventId) return;
   const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -1741,7 +1741,7 @@ async function pollMatchChat(eventId) {
   matchChatBusy = true;
   const chat = matchChatFor(eventId);
   try {
-    const payload = await getMatchChat(eventId, chat.cursor);
+    const payload = await getMatchChat(eventId, chat.cursor, state.locale);
     chat.messages = mergeChatMessages(chat.messages, payload.messages);
     chat.cursor = Math.max(chat.cursor, Number(payload.cursor) || 0);
     chat.chatting = Number(payload.chatting) || 0;
@@ -1775,7 +1775,7 @@ async function refreshHomeChatPreviews() {
   try {
     const featured = featuredEventsNow();
     if (!featured.length) return;
-    const previews = await getChatPreviews(featured.slice(0, 8).map((event) => event.id), 12);
+    const previews = await getChatPreviews(featured.slice(0, 8).map((event) => event.id), 12, state.locale);
     const visibleId = featured[state.featuredIndex % featured.length]?.id;
     let rebuild = false;
     for (const [id, preview] of Object.entries(previews)) {
@@ -1835,7 +1835,7 @@ async function pollSquadChat(groupId) {
   if (!group?.backendId || !group.joined || squadChatBusy) return;
   squadChatBusy = true;
   try {
-    const page = await getSquadChatPage(group.backendId, group.chatCursor || 0);
+    const page = await getSquadChatPage(group.backendId, group.chatCursor || 0, state.locale);
     const known = new Set((group.backendChat || []).map((message) => message.id));
     const fresh = page.messages.filter((message) => !known.has(message.id));
     if (fresh.some((message) => message.betId && !group.backendPositions?.some((position) => position.sourceId === message.betId))) {
@@ -1888,6 +1888,16 @@ async function sendSquadChat(group, pending) {
   patchSquadChat(group.id);
 }
 
+// Chat messages arrive already in the viewer's language, so a language change throws away what is cached and
+// fetches it again in the new one (people's own messages are never translated).
+function resetChatLanguage() {
+  matchChats.clear();
+  matchChatEventId = null;
+  homeChatStarted = false;
+  squadChatGroupId = null;
+  state.groups.filter((group) => group.backendId && group.joined).forEach((group) => { loadBackendSquadWorkspace(group).then(() => patchSquadChat(group.id)); });
+}
+
 // Called after every render: polls only while a chat card is on screen, and only fetches messages newer than the cursor.
 function syncMatchChatPolling() {
   const card = document.querySelector('[data-match-chat-card]');
@@ -1922,13 +1932,13 @@ function matchChatTemplate(event) {
   const chat = matchChatFor(event.id);
   return `<section class="match-chat-card ${state.matchChatOpen ? 'is-open' : ''}" data-match-chat-card data-event-id="${escapeHtml(event.id)}" aria-label="Match chat">
     <header class="match-chat-heading">
-      <strong data-match-chat-count>${escapeHtml(chatLabel(chat.chatting))}</strong>
+      <strong data-match-chat-count>${escapeHtml(chatLabel(chat.chatting, state.locale))}</strong>
       <button type="button" data-match-chat-toggle aria-label="${state.matchChatOpen ? 'Collapse' : 'Expand'} chat" aria-expanded="${state.matchChatOpen}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
     </header>
     ${state.matchChatOpen ? `<div class="match-chat-activity match-chat-scroll" data-match-chat-list="${escapeHtml(event.id)}" role="log" aria-live="polite" aria-label="Match chat messages">${matchChatListTemplate(chat)}</div>
     <form class="match-chat-composer" data-match-chat-form data-event-id="${escapeHtml(event.id)}" aria-label="Send a chat message">
       <div class="match-chat-add-wrap"><button class="match-chat-icon-button" type="button" data-match-chat-add aria-label="Add a match reaction">+</button><div class="match-chat-add-menu" data-match-chat-add-menu hidden><button type="button" data-match-chat-insert="⚽ ">⚽ Football</button><button type="button" data-match-chat-insert="📊 ">📊 Match thought</button></div></div>
-      <input name="message" type="text" maxlength="240" autocomplete="off" placeholder="Say something..." aria-label="Message" />
+      <input name="message" type="text" maxlength="240" autocomplete="off" placeholder="${t('Say something...')}" aria-label="Message" />
       <button class="match-chat-icon-button match-chat-emoji" type="button" data-match-chat-emoji aria-label="Add emoji">☺</button>
       <button class="match-chat-send" type="submit" aria-label="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M12 5l7 7-7 7"/></svg></button>
     </form>` : ''}
@@ -3141,7 +3151,7 @@ function groupChatMessagesTemplate(group, messages) {
           : message.kind === 'pick'
           ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · <b>${latestOdds.toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>was ${originalOdds.toFixed(2)}x</em>` : ''}</span>${message.pick?.showStake && message.pick?.stake ? `<small class="shared-stake">Stake · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : 'Add to bet slip'}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
-        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">Not sent · Tap to retry</button>` : ''}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
+        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">${t('Not sent · Tap to retry')}</button>` : ''}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
   }).join('') : '';
 }
 
@@ -3152,7 +3162,7 @@ function groupChatTemplate(group, messages) {
       ${groupChatMessagesTemplate(group, messages)}
     </div>
     ${canChat
-      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="Say something…" aria-label="Say something to the group" required /><button type="submit" aria-label="Send message">Send</button></form>`
+      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="${t('Say something...')}" aria-label="Say something to the group" required /><button type="submit" aria-label="Send message">Send</button></form>`
       : '<p class="group-chat-locked">Join this group to join the conversation.</p>'}
   </section>`;
 }
@@ -5246,6 +5256,7 @@ app.addEventListener('change', (event) => {
   if (event.target.matches('[data-language]')) {
     state.locale = event.target.value;
     localStorage.setItem('rovva-locale', state.locale);
+    resetChatLanguage();
     render();
   }
 });

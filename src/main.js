@@ -185,6 +185,7 @@ const state = {
   authModalOpen: false,
   authIntent: 'login',
   authStep: 'providers',
+  authNotice: '',
   authPhone: '',
   authError: '',
   user: savedSession?.id ? savedSession : null,
@@ -1164,10 +1165,12 @@ function applyAuthSession(session) {
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
+  state.authNotice = '';
   persistSession();
   render();
   loadBackendAccount();
   loadBackendSquads();
+  processPendingSquadInvite();
 }
 
 async function beginProviderAuth(provider) {
@@ -1203,11 +1206,69 @@ function skipAuthForDevelopment() {
   loadBackendAccount();
   loadBackendSquads();
   showToast('Development account active. No real authentication was performed.');
+  processPendingSquadInvite();
+}
+
+// Squad invite links and QR codes: /social/group/<id>?code=<CODE>. The code is remembered (it must survive a sign-up redirect),
+// the person is asked to sign up or log in if they are not, and then they are added to the squad automatically.
+const PENDING_INVITE_KEY = 'rovva.pendingSquadInvite';
+let joiningInvite = false;
+
+function capturePendingSquadInvite() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.pathname.startsWith('/social/group/')) return;
+    const code = (url.searchParams.get('code') || '').trim().toUpperCase().slice(0, 20);
+    if (!code) return;
+    const id = decodeURIComponent(url.pathname.split('/').filter(Boolean)[2] || '');
+    localStorage.setItem(PENDING_INVITE_KEY, JSON.stringify({ code, id, at: Date.now() }));
+    url.searchParams.delete('code');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch { /* storage or history blocked: the link then just opens the squad page */ }
+}
+
+async function processPendingSquadInvite() {
+  if (joiningInvite) return;
+  let pending = null;
+  try { pending = JSON.parse(localStorage.getItem(PENDING_INVITE_KEY) || 'null'); } catch { /* ignore */ }
+  const clear = () => { try { localStorage.removeItem(PENDING_INVITE_KEY); } catch { /* ignore */ } };
+  if (!pending?.code || Date.now() - Number(pending.at) > 7 * 86_400_000) { if (pending) clear(); return; }
+  const known = state.groups.find((group) => group.code?.toUpperCase() === pending.code || group.id === pending.id);
+  if (!state.user) {
+    if (!state.authModalOpen) {
+      state.authNotice = `Sign up or log in to join ${known?.name || 'this squad'}. You will be added as soon as you are in.`;
+      state.authIntent = 'signup';
+      state.authStep = 'providers';
+      state.authError = '';
+      state.authModalOpen = true;
+      render();
+    }
+    return;
+  }
+  joiningInvite = true;
+  clear();
+  try {
+    let group = state.groups.find((item) => item.code?.toUpperCase() === pending.code);
+    if (group) {
+      if (!group.joined) { group.joined = true; group.memberCount += 1; persistGroups(); }
+    } else {
+      const squad = await joinSquadWithBackend(pending.code);
+      group = state.groups.find((item) => item.backendId === squad.id);
+      if (!group) { group = mapBackendSquad(squad); state.groups.push(group); }
+      group.joined = true;
+      persistGroups();
+    }
+    navigate(`/social/group/${group.id}`);
+    showToast(`You joined ${group.name}.`);
+  } catch {
+    showToast('That invite link is no longer valid.');
+  } finally { joiningInvite = false; }
 }
 
 async function bootstrapAuth() {
   try {
     applyAuthSession(await getAuthSession());
+    processPendingSquadInvite();
     await subscribeToAuthChanges((session) => applyAuthSession(session));
   } catch (error) {
     console.error('Auth bootstrap failed', error);
@@ -1425,8 +1486,8 @@ function authModalTemplate() {
            ${error}
            <button type="submit">Verify and continue</button>
          </form>`
-      : `<h2 id="auth-modal-title">Sign in to Rovva</h2>
-         <p id="auth-modal-description">Sign in securely with your Google or Apple account to continue using Rovva's demo wallet.</p>
+      : `<h2 id="auth-modal-title">${state.authNotice ? 'Join your squad' : 'Sign in to Rovva'}</h2>
+         <p id="auth-modal-description">${state.authNotice ? escapeHtml(state.authNotice) : "Sign in securely with your Google or Apple account to continue using Rovva's demo wallet."}</p>
          <div class="auth-provider-list">
            <button class="auth-provider google" type="button" data-auth-provider="google"><svg class="google-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.91h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.33 2.98-7.4Z"/><path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.62-2.37l-3.24-2.54c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.13H3.04v2.62A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.39 13.92A6.02 6.02 0 0 1 6.08 12c0-.67.11-1.32.31-1.92V7.46H3.04A10 10 0 0 0 2 12c0 1.61.39 3.13 1.04 4.54l3.35-2.62Z"/><path fill="#EA4335" d="M12 5.95c1.47 0 2.79.51 3.83 1.5L18.7 4.57A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.96 5.46l3.35 2.62C7.18 7.71 9.39 5.95 12 5.95Z"/></svg>Continue with Google</button>
            <button class="auth-provider apple" type="button" data-auth-provider="apple"><span class="apple-mark" aria-hidden="true">&#63743;</span>Continue with Apple</button>
@@ -3295,23 +3356,31 @@ function groupInviteSheetTemplate() {
   return `<div class="group-invite-sheet-overlay" data-group-invite-sheet-overlay><section class="group-invite-sheet" role="dialog" aria-modal="true" aria-labelledby="group-invite-sheet-title"><div class="squad-sheet-handle" aria-hidden="true"></div><header><button type="button" class="group-invite-sheet-icon" data-close-group-invite-sheet aria-label="Close invite sheet">×</button><h2 id="group-invite-sheet-title">Invite to Squad</h2><button type="button" class="group-invite-sheet-icon" data-refresh-invite-code="${escapeHtml(group.id)}" aria-label="Refresh invite code">↻</button></header><div class="group-invite-sheet-qr">${squadQrTemplate(group)}</div><div class="group-invite-sheet-identity"><strong>${escapeHtml(owner.name)}</strong><small>${group.memberCount} ${group.memberCount === 1 ? 'member' : 'members'}</small></div><div class="group-invite-sheet-actions"><button type="button" data-group-invite-copy="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1.5"/><path d="M5 16V5.5C5 4.7 5.7 4 6.5 4H16"/></svg></span><b>Copy link</b></button><button type="button" data-group-invite-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div><div class="group-invite-sheet-channels"><button type="button" data-group-invite-native-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2v2h10a2 2 0 0 0 2-2v-6"/></svg></span><small>Share to…</small></button>${channels.map(([id, label, href]) => `<a href="${escapeHtml(href)}" ${['instagram', 'snapchat', 'tiktok'].includes(id) ? 'data-group-invite-copy-channel' : 'target="_blank" rel="noopener"'} data-channel="${id}">${squadChannelIcon(id)}<small>${label}</small></a>`).join('')}</div></section></div>`;
 }
 
+// The QR code is a real one holding the invite link. The encoder loads on demand; until it is ready (and whenever it cannot load)
+// the page shows a plain tile, and the finished code is patched into place without re-rendering the page.
+const qrCache = new Map();
+const qrLoading = new Set();
+
+function squadInviteUrl(group) {
+  return `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
+}
+
+function qrSvgMarkup(url, name) {
+  const qr = qrCache.get(url);
+  if (!qr) return '<div class="squad-qr squad-qr-loading" aria-hidden="true"></div>';
+  return `<svg class="squad-qr" viewBox="0 0 ${qr.total} ${qr.total}" role="img" aria-label="QR invite code for ${escapeHtml(name)}"><rect width="${qr.total}" height="${qr.total}" rx="2.2" fill="#fff"/><g fill="#0b111b">${qr.markup}</g><circle cx="${qr.centre}" cy="${qr.centre}" r="${(qr.hole * 0.82).toFixed(2)}" fill="#6a4cf0" stroke="#fff" stroke-width=".5"/></svg>`;
+}
+
 function squadQrTemplate(group) {
-  const seed = `${group.id}${group.code}`.split('').reduce((total, character) => ((total * 31) + character.charCodeAt(0)) >>> 0, 7);
-  const cells = [];
-  for (let row = 0; row < 21; row += 1) {
-    for (let column = 0; column < 21; column += 1) {
-      const finder = (originRow, originColumn) => row >= originRow && row < originRow + 7 && column >= originColumn && column < originColumn + 7;
-      const finderCell = (originRow, originColumn) => {
-        const localRow = row - originRow;
-        const localColumn = column - originColumn;
-        return localRow === 0 || localRow === 6 || localColumn === 0 || localColumn === 6 || (localRow >= 2 && localRow <= 4 && localColumn >= 2 && localColumn <= 4);
-      };
-      const inFinder = finder(0, 0) || finder(0, 14) || finder(14, 0);
-      const filled = inFinder ? finderCell(row < 7 ? 0 : 14, column < 7 ? 0 : column >= 14 ? 14 : 0) : (((seed + row * 17 + column * 29 + row * column * 7) % 11) < 5);
-      if (filled) cells.push(`<rect x="${column + 2}" y="${row + 2}" width=".72" height=".72" rx=".18"/>`);
-    }
+  const url = squadInviteUrl(group);
+  if (!qrCache.has(url) && !qrLoading.has(url)) {
+    qrLoading.add(url);
+    import('./qr.js').then(({ qrSvgInner }) => {
+      qrCache.set(url, qrSvgInner(url));
+      document.querySelectorAll('[data-qr-url]').forEach((wrap) => { if (wrap.dataset.qrUrl === url) wrap.innerHTML = qrSvgMarkup(url, group.name); });
+    }).catch(() => qrLoading.delete(url));
   }
-  return `<div class="squad-qr-wrap"><svg class="squad-qr" viewBox="0 0 25 25" role="img" aria-label="QR invite code for ${escapeHtml(group.name)}"><rect width="25" height="25" rx="3" fill="#0b111b"/>${cells.join('')}<circle cx="12.5" cy="12.5" r="2.2" fill="url(#squad-qr-gradient)" stroke="#0b111b" stroke-width=".45"/><defs><linearGradient id="squad-qr-gradient" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#7538f5"/><stop offset="1" stop-color="#15cad0"/></linearGradient></defs></svg></div>`;
+  return `<div class="squad-qr-wrap" data-qr-url="${escapeHtml(url)}">${qrSvgMarkup(url, group.name)}</div>`;
 }
 
 function squadFriendsTemplate(group) {
@@ -3550,11 +3619,11 @@ function groupDetailTemplate(groupId) {
       <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'chat'}" class="${state.groupPanelTab === 'chat' ? 'active' : ''}" data-group-panel-tab="chat">Chat</button>
       <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'positions'}" class="${state.groupPanelTab === 'positions' ? 'active' : ''}" data-group-panel-tab="positions">Positions${positionCount ? `<b class="squad-position-tab-count">${positionCount}</b>` : ''}</button>
     </nav>
-    ${state.groupPanelTab === 'chat' ? `<section class="squad-invite-card">
+    ${state.groupPanelTab === 'chat' ? `<div class="squad-dock" data-squad-dock><div class="squad-dock-full"><section class="squad-invite-card">
       ${squadQrTemplate(group)}
       <div class="squad-invite-copy"><strong>${escapeHtml(group.name).toUpperCase()}</strong><p>Scan to join this squad and follow the conversation.</p><small>Invite code · ${escapeHtml(group.code)}</small></div>
-    </section>
-    <div class="squad-share-actions"><button type="button" data-squad-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2-2v-6"/></svg></span><b>Share to</b></button><button type="button" data-squad-copy-link="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></span><b>Copy link</b></button><button type="button" data-open-squad-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div>
+    </section></div><button type="button" class="squad-dock-mini" data-squad-dock-top aria-label="Show the squad invite code">${squadQrTemplate(group)}<strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.code)}</small></button>
+    <div class="squad-share-actions"><button type="button" data-squad-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2-2v-6"/></svg></span><b>Share to</b></button><button type="button" data-squad-copy-link="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></span><b>Copy link</b></button><button type="button" data-open-squad-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div></div>
     ${state.groupShareOpen === group.id ? groupShareTemplate(group) : ''}
     <section class="squad-view-content">${groupChatTemplate(group, messages)}</section>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
     ${squadFriendsTemplate(group)}
@@ -3821,6 +3890,30 @@ function setupFeaturedChart() {
   svg.addEventListener('pointerleave', restore);
 }
 
+// The invite card (QR, name, share buttons) folds down to a slim bar as the page scrolls, and unfolds as you scroll back to the top.
+let squadDockCleanup = null;
+function setupSquadDock() {
+  squadDockCleanup?.();
+  squadDockCleanup = null;
+  const dock = document.querySelector('[data-squad-dock]');
+  const card = dock?.querySelector('.squad-invite-card');
+  if (!dock || !card) return;
+  let fullHeight = card.offsetHeight;
+  const update = () => {
+    const progress = Math.min(1, Math.max(0, window.scrollY / Math.max(120, fullHeight * 0.85)));
+    dock.style.setProperty('--p', progress.toFixed(3));
+    dock.toggleAttribute('data-collapsed', progress > 0.95);
+  };
+  const measure = () => { fullHeight = card.offsetHeight || fullHeight; dock.style.setProperty('--full-h', `${fullHeight}px`); update(); };
+  let frame = 0;
+  const onScroll = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+  observer?.observe(card);
+  measure();
+  squadDockCleanup = () => { window.removeEventListener('scroll', onScroll); observer?.disconnect(); cancelAnimationFrame(frame); };
+}
+
 function setupFeaturedAutoplay() {
   window.clearTimeout(featuredTimer);
   const featured = document.querySelector('.featured-wrap');
@@ -3939,6 +4032,7 @@ function render(preserveScroll = true) {
   syncHomeChatPreviews();
   syncSquadChatPolling();
   syncBetFeed();
+  setupSquadDock();
   const chartElement = document.querySelector('[data-probability-chart]');
   const profileChartElement = document.querySelector('[data-profile-chart]');
   if ((chartElement || profileChartElement) && !chartModule) loadChartModule();
@@ -4188,6 +4282,7 @@ app.addEventListener('click', async (event) => {
   }
   if (event.target.closest('[data-auth-close]') || event.target.matches('[data-auth-overlay]')) {
     state.authModalOpen = false;
+    state.authNotice = '';
     state.authStep = 'providers';
     state.authError = '';
     render();
@@ -4919,13 +5014,14 @@ app.addEventListener('click', async (event) => {
   const openSquadFriends = event.target.closest('[data-open-squad-friends]');
   if (openSquadFriends) { state.squadFriendsOpen = openSquadFriends.dataset.openSquadFriends; render(); return; }
   if (event.target.closest('[data-close-squad-friends]') || event.target.matches('[data-squad-friends-overlay]')) { state.squadFriendsOpen = null; render(); return; }
+  if (event.target.closest('[data-squad-dock-top]')) { window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
   const squadShare = event.target.closest('[data-squad-share]');
   if (squadShare) {
     const group = groupById(squadShare.dataset.squadShare);
     if (!group) return;
-    const url = `${window.location.origin}/social/group/${group.id}?code=${group.code}`;
-    shareMatchNatively(group.name, url).then((shared) => {
-      if (!shared) copyText(url, 'Squad link copied.', 'Native sharing is unavailable in this browser.');
+    // The phone's own share sheet; browsers without one get the in-app share sheet instead.
+    shareMatchNatively(group.name, squadInviteUrl(group)).then((shared) => {
+      if (!shared) { state.groupInviteSheetOpen = group.id; render(); }
     });
     return;
   }
@@ -5680,6 +5776,7 @@ persistTicket();
 render(false);
 loadBackendEvents();
 loadBackendSquads();
+capturePendingSquadInvite();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {

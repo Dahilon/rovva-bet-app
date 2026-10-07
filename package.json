@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
-    "lightweight-charts": "^5.2.1"
+    "lightweight-charts": "^5.2.1",
+    "qrcode-generator": "^2.0.4"
   }
 }

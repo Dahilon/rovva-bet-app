@@ -3368,7 +3368,7 @@ function squadInviteUrl(group) {
 function qrSvgMarkup(url, name) {
   const qr = qrCache.get(url);
   if (!qr) return '<div class="squad-qr squad-qr-loading" aria-hidden="true"></div>';
-  return `<svg class="squad-qr" viewBox="0 0 ${qr.total} ${qr.total}" role="img" aria-label="QR invite code for ${escapeHtml(name)}"><rect width="${qr.total}" height="${qr.total}" rx="2.2" fill="#fff"/><g fill="#0b111b">${qr.markup}</g><circle cx="${qr.centre}" cy="${qr.centre}" r="${(qr.hole * 0.82).toFixed(2)}" fill="#6a4cf0" stroke="#fff" stroke-width=".5"/></svg>`;
+  return `<svg class="squad-qr" viewBox="0 0 ${qr.total} ${qr.total}" role="img" aria-label="QR invite code for ${escapeHtml(name)}"><rect width="${qr.total}" height="${qr.total}" rx="3" fill="#0b111b"/>${qr.markup}<circle cx="${qr.centre}" cy="${qr.centre}" r="${(qr.hole * 0.82).toFixed(2)}" fill="url(#squad-qr-gradient)" stroke="#0b111b" stroke-width=".45"/><defs><linearGradient id="squad-qr-gradient" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#7538f5"/><stop offset="1" stop-color="#32c8c0"/></linearGradient></defs></svg>`;
 }
 
 function squadQrTemplate(group) {

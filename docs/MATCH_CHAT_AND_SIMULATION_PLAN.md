@@ -114,3 +114,18 @@ Next: Phase 4 (squad chat on the same pattern, live page, the squad polling fix)
 To see the simulated crowd in the dev app: set `ROVVA_SIMULATION=1` in the backend `.env` and restart `npm run dev`.
 
 Next: Phase 5 (load harness on PostgreSQL) and moderation (report/block) before any real audience.
+
+**Chat language (7 Oct 2026):** the chat follows the header language selector.
+
+- Every simulated message is stored with an English and an Amharic (Ge'ez) version (`server/sim/translations.js`, one counterpart for each of the 201 phrases, checked by a test for missing entries and mismatched placeholders). The chat, previews and squad chat endpoints take `?lang=en|am` and return the matching version; people's own messages are never translated. The frontend sends the header language on every chat request, refetches when it changes, and shows the chat's own interface text and the "N chatting" heading in the chosen language.
+- English viewers keep the Arada flavour (Latin-letter Amharic such as "Gol gol gol!!"); Amharic viewers see the same message in Ge'ez script. The Amharic still needs a native speaker's review.
+
+**Phase 5 done (7 Oct 2026):** load and money-safety harness, `npm run load` in the backend.
+
+- Run against a scratch PostgreSQL database (the name must contain load, test or scratch): ramped mixed traffic (events, chat, quotes, bets, squad chat, wallet), then one wallet hit by 60 simultaneous bets, 40 simultaneous requests with the same idempotency key, and 150 users posting to one match and one squad at once, then optional real-HTTP reads with compression. Afterwards it checks that every wallet equals its opening balance plus its ledger, no wallet is negative, every bet has exactly one stake entry, stakes equal ledger debits, no duplicate idempotency keys, chat and squad sequence numbers are unique, and nothing returned a server error. It exits non-zero on any failure and writes a JSON report.
+- Result on a laptop (in-process, pool of 20 connections, 400 users, 10/50/150/300 concurrent): about 2,200 requests a second at 300 concurrent with zero server errors and every invariant intact. At 300 concurrent the connection pool was the limit (up to 276 waiting) and database operations had p95 of 140-260 ms and p99 of 400-700 ms; reads of the events list and chat stayed at about 1 ms median in process and about 15-20 ms median over real HTTP. A laptop run does not prove 100,000 real concurrent users: that needs a cloud test, a connection pooler, and a push layer for chat.
+- Bugs it found and fixed: simultaneous first quotes for a new match returned 500; double-tapping a bet returned 500 in about half of the simultaneous attempts (final state was correct, now answered with the original bet); a connection-pool deadlock in the first fix; concurrent migrations racing. `npm run test:postgres` keeps the concurrency cases covered.
+
+To see the crowd in the dev app: set `ROVVA_SIMULATION=1` in the backend `.env`, run `npm run db:migrate`, and restart `npm run dev`.
+
+Still open before real users: report and block, abuse handling, a connection pooler, cloud load test, native review of the Amharic.

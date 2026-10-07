@@ -1,6 +1,7 @@
 import { createChart, CrosshairMode, LineSeries, LineType } from 'lightweight-charts';
 import { outcomeColors } from './data.js';
 import { liveProbabilityVisibleRange } from './domain/liveChartLayout.js';
+import { createBetReel } from './betReel.js';
 
 const lightOutcomeColors = { home: '#a9760a', draw: '#5b6b86', away: '#d43257' };
 const CHART_THEME = {

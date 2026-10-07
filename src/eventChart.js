@@ -8,7 +8,7 @@ const CHART_THEME = {
   light: { text: '#8991a1', grid: '#e3e6ec', crosshairLine: '#aab0ba', crosshairLabelBg: '#e3e6ec', crosshairMarkerBorder: '#ffffff' },
 };
 
-export function mountProbabilityChart(container, history, { viewport = null, demoBetFlow = false, betsPerMinute = 20 } = {}) {
+export function mountProbabilityChart(container, history, { viewport = null, betFlow = false } = {}) {
   if (!container || !Array.isArray(history) || history.length < 2) return () => {};
 
   const isLight = document.documentElement.dataset.theme === 'light';
@@ -70,13 +70,6 @@ export function mountProbabilityChart(container, history, { viewport = null, dem
     endpointLayer.setAttribute('aria-hidden', 'true');
     container.append(endpointLayer);
   }
-  const flowLayer = demoBetFlow && isLive ? document.createElement('div') : null;
-  if (flowLayer) {
-    flowLayer.className = 'chart-demo-bet-flow';
-    flowLayer.setAttribute('aria-hidden', 'true');
-    container.append(flowLayer);
-  }
-
   SERIES.forEach(([key, color]) => {
     const data = history.map((point) => Number.isFinite(point[key]) ? { time: point.time, value: point[key] } : { time: point.time });
     const fadedSeries = chart.addSeries(LineSeries, {
@@ -173,55 +166,7 @@ export function mountProbabilityChart(container, history, { viewport = null, dem
   }
   let scrubIndex = -1;
   let frame = 0;
-  let flowTimer = 0;
-  let flowSequence = 0;
-  const flowAnimations = new Set();
-  // Reel speed and spacing both follow bet activity: a busy market scrolls faster with labels packed
-  // closer; a quiet one drifts slowly with wide gaps. Speed is bounded so labels stay readable, and a
-  // minimum gap means extreme volume is sampled rather than drawn as an unreadable smear.
-  const MIN_LABEL_GAP = 26;
-  const flowSpeedFor = (perMinute) => Math.min(150, 34 + 22 * Math.log2(1 + perMinute / 6)); // px per second
-  let flowSpeed = flowSpeedFor(betsPerMinute);
-  let lastFlowAt = 0;
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const demoStakes = [5, 10, 2, 25, 14, 5, 33, 10, 22, 48, 5, 30];
-  const nextFlowDelay = () => -Math.log(1 - Math.random()) * (60000 / Math.max(1, betsPerMinute));
-  const emitDemoFlow = () => {
-    if (!flowLayer || disposed) return;
-    const now = performance.now();
-    if (scrubIndex === -1 && SERIES.length && !reduceMotion && (now - lastFlowAt) / 1000 * flowSpeed >= MIN_LABEL_GAP) {
-      lastFlowAt = now;
-      const samples = SERIES.map(([key]) => ({ key, value: Number(dataByKey[key].at(-1)?.value) }));
-      const total = samples.reduce((sum, item) => sum + (Number.isFinite(item.value) && item.value > 0 ? item.value : 0), 0);
-      const pick = Math.random() * (total || samples.length);
-      let cumulative = 0;
-      const chosen = samples.find(item => {
-        cumulative += total ? (Number.isFinite(item.value) && item.value > 0 ? item.value : 0) : 1;
-        return pick < cumulative;
-      }) || samples.at(-1);
-      const seriesColor = SERIES.find(([key]) => key === chosen.key)?.[1] || outcomeColors[chosen.key];
-      const height = container.clientHeight;
-      const label = document.createElement('span');
-      label.className = 'chart-demo-bet-amount';
-      label.style.setProperty('--flow-color', seriesColor);
-      label.textContent = `+ ETB ${demoStakes[flowSequence % demoStakes.length]}`;
-      flowLayer.append(label);
-      // Enter at the bottom, rise at constant speed, fade in at the bottom edge and out at the top.
-      const animation = label.animate([
-        { transform: `translateY(${height}px)`, opacity: 0 },
-        { transform: `translateY(${height * 0.82}px)`, opacity: 1, offset: 0.18 },
-        { transform: `translateY(${height * 0.2}px)`, opacity: 1, offset: 0.8 },
-        { transform: 'translateY(-4px)', opacity: 0 },
-      ], { duration: (height / flowSpeed) * 1000, easing: 'linear', fill: 'both' });
-      animation.createdSpeed = flowSpeed;
-      flowAnimations.add(animation);
-      animation.onfinish = () => { label.remove(); flowAnimations.delete(animation); };
-      flowSequence += 1;
-    }
-    // Arrivals are random (exponential gaps) with a mean set by the activity rate, like real bets.
-    flowTimer = window.setTimeout(emitDemoFlow, nextFlowDelay());
-  };
-  if (flowLayer) flowTimer = window.setTimeout(emitDemoFlow, 500);
+  const reel = betFlow ? createBetReel(container, { colorFor: (outcome) => SERIES.find(([key]) => key === outcome)?.[1], paused: () => scrubIndex !== -1 }) : null;
   const restore = () => {
     if (scrubIndex === -1) return;
     scrubIndex = -1;
@@ -300,22 +245,12 @@ export function mountProbabilityChart(container, history, { viewport = null, dem
     disposed = true;
     cancelAnimationFrame(frame);
     endpointLayer?.remove();
-    if (flowTimer) window.clearTimeout(flowTimer);
-    flowAnimations.forEach(animation => animation.cancel());
-    flowLayer?.remove();
+    reel?.dispose();
     tooltip.remove();
     chart.remove();
     endpointResizeObserver?.disconnect();
   };
-  // Lets the demo rate control retune the live reel: labels already on screen are retimed to the new speed.
-  dispose.setBetsPerMinute = (perMinute) => {
-    if (!flowLayer || disposed || !(perMinute > 0)) return;
-    betsPerMinute = perMinute;
-    flowSpeed = flowSpeedFor(perMinute);
-    flowAnimations.forEach(animation => animation.updatePlaybackRate(flowSpeed / animation.createdSpeed));
-    window.clearTimeout(flowTimer);
-    flowTimer = window.setTimeout(emitDemoFlow, 150);
-  };
+  dispose.pushBets = (bets) => reel?.push(bets);
   dispose.getViewport = () => ({ eventId: container.dataset.eventId, range: chart.timeScale().getVisibleRange(), logicalRange: chart.timeScale().getVisibleLogicalRange() });
   return dispose;
 }

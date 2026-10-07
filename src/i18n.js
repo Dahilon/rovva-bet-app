@@ -67,6 +67,7 @@ const amharic = {
   'Back to home': 'ወደ መነሻ ተመለስ',
   'Page not found': 'ገጹ አልተገኘም',
   'No messages yet. Be the first to say something.': 'ገና መልእክት የለም። መጀመሪያ እርስዎ ይጻፉ።',
+  'Simulated bet flow · fake-money amounts, not user wagers': 'የተመሰለ የውርርድ ፍሰት · የሙከራ ገንዘብ መጠን፣ የተጠቃሚ ውርርድ አይደለም',
   'Loading chat…': 'ውይይቱ በመጫን ላይ…',
   'Chat is unavailable right now.': 'ውይይቱ አሁን አይገኝም።',
   'Not sent · Tap to retry': 'አልተላከም · እንደገና ለመሞከር ይንኩ',

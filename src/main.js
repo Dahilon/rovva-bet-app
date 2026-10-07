@@ -4,7 +4,7 @@ import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js';
-import { getChatPreviews, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat } from './api/client.js';
+import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -18,8 +18,6 @@ import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, su
 const app = document.querySelector('#app');
 let replayInfo = null;
 let replayBusy = false;
-const DEMO_BET_RATES = [3, 10, 30, 100, 400, 2000];
-let demoBetsPerMinute = (() => { try { const saved = Number(localStorage.getItem('rovva.demoBetsPerMinute')); return DEMO_BET_RATES.includes(saved) ? saved : 30; } catch { return 30; } })();
 app.addEventListener('error', event => {
   if (event.target instanceof HTMLImageElement && event.target.closest('.team-badge')) {
     event.target.parentElement.textContent = event.target.alt.charAt(0) || '?';
@@ -59,7 +57,6 @@ function featuredReplayControlsTemplate(eventId) {
     <button type="button" data-replay-action="${playing ? 'pause' : 'play'}" aria-label="${playPauseAccessibleLabel}" ${replayControlsDisabled || finished && !playing ? 'disabled' : ''}>${playPauseLabel}</button>
     <button type="button" data-replay-action="advance" aria-label="Advance replay by five minutes" ${replayControlsDisabled || finished ? 'disabled' : ''}>+5 min</button>
     <button class="replay-restart-button" type="button" data-replay-action="restart" data-replay-fixture-id="${escapeHtml(event.id)}" aria-label="Restart this recorded match from its opening point" title="Restart this match from the beginning" ${replayControlsDisabled ? 'disabled' : ''}>↺ Restart</button>
-    <label class="replay-bet-rate" title="Simulated bets per minute for this match; drives the odds-chart bet reel">Bets/min <select data-demo-bet-rate aria-label="Simulated bets per minute">${DEMO_BET_RATES.map(rate => `<option value="${rate}" ${rate === demoBetsPerMinute ? 'selected' : ''}>${rate.toLocaleString()}</option>`).join('')}</select></label>
     <a href="/demo/states" data-link>Choose match</a>
   </div>`;
 }
@@ -2013,7 +2010,7 @@ function featuredChartTemplate(event) {
   const timeLabel = (fraction) => new Intl.DateTimeFormat(state.locale === 'am' ? 'am-ET' : 'en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date((firstTime + elapsed * fraction) * 1000));
   const probabilities = eventProbabilities(event);
   const clipId = `featured-clip-${event.id}`;
-  return `<div class="featured-chart-panel ${recorded ? 'is-recorded' : ''} ${observed ? 'is-observed' : ''}" data-featured-chart data-series="${keys.map(([key]) => key).join(',')}" data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="${observed ? 'Observed' : recorded ? 'Recorded' : 'Synthetic'} probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
+  return `<div class="featured-chart-panel ${recorded ? 'is-recorded' : ''} ${observed ? 'is-observed' : ''}" data-featured-chart data-event-id="${event.id}" data-series="${keys.map(([key]) => key).join(',')}" data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="${observed ? 'Observed' : recorded ? 'Recorded' : 'Synthetic'} probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
     ${featuredLiveHeader(event)}
     <div class="featured-chart-head"><span>${t('Probability movement')}</span></div>
     <div class="featured-chart-legend">
@@ -2637,8 +2634,8 @@ function eventChartTemplate(event) {
   return `${chartToggle}<section class="event-chart-card ${event.status === 'live' ? 'is-live' : ''} ${phase === 'settled' ? 'is-settled' : ''}" aria-labelledby="odds-movement-title">
     <div class="event-section-head"><div><span>${escapeHtml(historyLabel)} · ${chartStatus}</span><h2 id="odds-movement-title">${chartTitle}</h2></div><div class="chart-ranges" aria-label="Chart range">${['1D', '1W', '1M', 'ALL'].map((range) => `<button class="${state.chartRange === range ? 'active' : ''}" type="button" data-chart-range="${range}">${range === 'ALL' ? t('All') : range}</button>`).join('')}</div></div>
     <div class="chart-legend">${labels}</div>
-    <div class="event-chart" data-probability-chart data-event-id="${event.id}" data-demo-bet-flow="${event.replay && event.status === 'live' ? 'simulated' : ''}" data-history='${escapeHtml(JSON.stringify(history))}' aria-label="${hasVerifiedHistory ? 'Verified' : 'Synthetic demo'} implied probability history for ${escapeHtml(event.home)}, draw and ${escapeHtml(event.away)}"></div>
-    ${event.replay && event.status === 'live' ? '<p class="chart-bet-flow-note">Simulated demo bet flow · fake-money amounts, not user wagers</p>' : ''}
+    <div class="event-chart" data-probability-chart data-event-id="${event.id}" data-bet-flow data-history='${escapeHtml(JSON.stringify(history))}' aria-label="${hasVerifiedHistory ? 'Verified' : 'Synthetic demo'} implied probability history for ${escapeHtml(event.home)}, draw and ${escapeHtml(event.away)}"></div>
+    <p class="chart-bet-flow-note">${t('Simulated bet flow · fake-money amounts, not user wagers')}</p>
     <div class="event-chart-date"><span aria-hidden="true">◷</span><time datetime="${new Date(latestTime * 1000).toISOString()}">${escapeHtml(chartDate)}</time></div>
     <p>${hasVerifiedHistory ? observedHistory ? 'Observed odds snapshots begin when the backend starts and are held in memory; they are not the bookmaker’s complete historical feed.' : `Recorded odds history. Source: ${escapeHtml(event.historySource || 'sportsbook archive')}.` : 'Synthetic demo history for interface testing only. It is not provider or live market data.'} <a href="https://www.tradingview.com" target="_blank" rel="noreferrer">Charts by TradingView Lightweight Charts</a></p>
   </section>`;
@@ -3694,6 +3691,50 @@ function setupFeaturedAnimation() {
   window.setTimeout(finish, 500);
 }
 
+// Real (simulated) bets feed the reel beside the odds graph: on the open match page and on the home featured card.
+let featuredReel = null;
+let featuredReelEventId = null;
+let betFeedTimer = null;
+let betFeedBusy = false;
+const betFeedCursor = new Map(); // eventId -> time of the newest bet already shown
+
+async function pollBetFeed() {
+  if (betFeedBusy) return;
+  betFeedBusy = true;
+  try {
+    const targets = [];
+    const matchChart = document.querySelector('[data-probability-chart][data-bet-flow]');
+    if (matchChart && destroyEventChart.pushBets) targets.push([matchChart.dataset.eventId, (bets) => destroyEventChart.pushBets(bets)]);
+    if (featuredReel && featuredReelEventId && document.querySelector('[data-featured-chart]')) targets.push([featuredReelEventId, (bets) => featuredReel.push(bets)]);
+    for (const [eventId, push] of targets) {
+      const cursor = betFeedCursor.get(eventId);
+      try {
+        const feed = await getRecentBets(eventId, cursor, cursor ? 40 : 8);
+        if (feed.cursor) betFeedCursor.set(eventId, feed.cursor);
+        push(feed.bets);
+      } catch { /* the reel is decoration: a failed poll just means no new labels */ }
+    }
+  } finally { betFeedBusy = false; }
+}
+
+function scheduleBetFeed() {
+  window.clearTimeout(betFeedTimer);
+  betFeedTimer = null;
+  const connection = navigator.connection || {};
+  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 3_000 });
+  if (delay === null) return; // hidden/offline: resumes from the visibility handler
+  betFeedTimer = window.setTimeout(async () => {
+    if (!document.hidden) await pollBetFeed();
+    scheduleBetFeed();
+  }, delay);
+}
+
+function syncBetFeed() {
+  const wanted = Boolean(document.querySelector('[data-probability-chart][data-bet-flow]') || document.querySelector('[data-featured-chart]'));
+  if (!wanted) { window.clearTimeout(betFeedTimer); betFeedTimer = null; return; }
+  if (!betFeedTimer) { betFeedTimer = window.setTimeout(() => pollBetFeed().then(scheduleBetFeed), 600); }
+}
+
 function setupFeaturedChart() {
   const panel = document.querySelector('[data-featured-chart]');
   const svg = panel?.querySelector('.featured-chart-svg');
@@ -3709,6 +3750,10 @@ function setupFeaturedChart() {
   const crosshair = panel.querySelector('[data-featured-crosshair]');
   const tooltip = panel.querySelector('[data-featured-tooltip]');
   const markers = Object.fromEntries(keys.map((key) => [key, panel.querySelector(`[data-featured-marker="${key}"]`)]));
+  featuredReel?.dispose();
+  featuredReel = null;
+  featuredReelEventId = panel.dataset.eventId || null;
+  import('./betReel.js').then(({ createBetReel }) => { if (panel.isConnected) featuredReel = createBetReel(panel, { colorFor: (outcome) => colors[outcome] }); }).catch(() => {});
   const y = (value) => 8 + (high - value) / Math.max(1, high - low) * 134;
   const setPoint = (index, pointX) => {
     const point = history[index];
@@ -3895,13 +3940,14 @@ function render(preserveScroll = true) {
   syncMatchChatPolling();
   syncHomeChatPreviews();
   syncSquadChatPolling();
+  syncBetFeed();
   const chartElement = document.querySelector('[data-probability-chart]');
   const profileChartElement = document.querySelector('[data-profile-chart]');
   if ((chartElement || profileChartElement) && !chartModule) loadChartModule();
   if (chartElement && chartModule) {
     const viewport = state.chartRange === mountedChartRange && previousChartViewport?.eventId === chartElement.dataset.eventId ? previousChartViewport : null;
     try {
-      destroyEventChart = chartModule.mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]'), { viewport, demoBetFlow: chartElement.dataset.demoBetFlow === 'simulated', betsPerMinute: demoBetsPerMinute });
+      destroyEventChart = chartModule.mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]'), { viewport, betFlow: chartElement.hasAttribute('data-bet-flow') });
       mountedChartRange = state.chartRange;
     }
     catch { chartElement.replaceChildren(); chartElement.classList.add('failed'); }
@@ -5256,13 +5302,6 @@ app.addEventListener('click', async (event) => {
 });
 
 app.addEventListener('change', (event) => {
-  const rateSelect = event.target.closest?.('[data-demo-bet-rate]');
-  if (rateSelect) {
-    demoBetsPerMinute = Number(rateSelect.value);
-    try { localStorage.setItem('rovva.demoBetsPerMinute', String(demoBetsPerMinute)); } catch {}
-    destroyEventChart.setBetsPerMinute?.(demoBetsPerMinute);
-    return;
-  }
   if (event.target.matches('[data-language]')) {
     state.locale = event.target.value;
     localStorage.setItem('rovva-locale', state.locale);
@@ -5646,6 +5685,7 @@ loadBackendSquads();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncBetFeed();
   if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); if (homeChatStarted) refreshHomeChatPreviews().then(scheduleHomeChat); if (squadChatGroupId) pollSquadChat(squadChatGroupId).then(() => scheduleSquadChat(squadChatGroupId)); }
   schedulePositionRefresh();
 });

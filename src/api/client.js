@@ -189,6 +189,13 @@ export async function getChatPreviews(eventIds, limit = 12, lang = '') {
   return payload.previews;
 }
 
+// Anonymous recent bets (outcome + stake) for the odds-chart reel; `since` is the cursor returned by the previous call.
+export async function getRecentBets(eventId, since = '', limit = 40) {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/bets/recent?limit=${Number(limit) || 40}${since ? `&since=${encodeURIComponent(since)}` : ''}`);
+  if (!Array.isArray(payload?.bets)) throw new Error('Backend returned an invalid bet feed response.');
+  return { bets: payload.bets, cursor: payload.cursor || null };
+}
+
 // Tells the room "I am typing"; the server shows it to everyone for a few seconds.
 export async function pingMatchChatTyping(eventId, displayName) {
   try {

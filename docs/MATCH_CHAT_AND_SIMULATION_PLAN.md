@@ -102,3 +102,15 @@ Known limits: a fixed phrase library eventually repeats in long sessions (the op
 - Log line every minute shows messages, bets placed and the top rejection reasons (`ROVVA_SIM_REPORT_MS` to change).
 
 Next: Phase 4 (squad chat on the same pattern, live page, the squad polling fix) and Phase 5 (load harness on PostgreSQL).
+
+**Phase 4 done (7 Oct 2026):** squad chat uses the same pattern, and simulated users populate squads.
+
+- Backend: squad chat is cursor based (`GET /api/squads/:id/chat?after=<seq>&limit=`, migration 009 adds `squad_posts.seq`); the default page is now the latest 50 instead of every message.
+- Frontend: an open squad chat polls only for newer messages (5 s, slower on weak connections, paused when hidden) and updates the list in place; a message that fails to send shows "Not sent · Tap to retry" instead of looking sent; the fake "Someone is typing…" line is gone; messages that share a bet show the position card.
+- Simulation: synthetic users join public squads, chat through the real squad route, and sometimes share their own real bet (a bet is shared once). Squad volume scales with squad size; `ROVVA_SIM_SQUAD_BOOST` speeds it up for demos. Purge also removes their squad memberships and posts.
+- Verified in memory and on PostgreSQL: only members post, shared bets belong to the poster, the cursor returns only newer posts.
+- Not exercised in a browser: the squad "Not sent" retry path (the squad route has no rate limit to trigger it).
+
+To see the simulated crowd in the dev app: set `ROVVA_SIMULATION=1` in the backend `.env` and restart `npm run dev`.
+
+Next: Phase 5 (load harness on PostgreSQL) and moderation (report/block) before any real audience.

@@ -422,6 +422,7 @@ img, svg { display:block; max-width:100%; }
 .featured-avatar[class*="avatar-gradient-"] { background:var(--avatar-gradient); }
 .match-chat-item.is-sending { opacity:.6; }
 .match-chat-empty { margin:0; padding:16px 0; color:var(--text-tertiary); font-size:12px; text-align:center; }
+.group-chat-message.is-sending { opacity:.6; }
 .match-chat-failed { display:inline; margin:3px 0 0; padding:0; border:0; background:none; color:#ff6b6b; font:600 11px Inter,sans-serif; cursor:pointer; }
 .match-chat-typing { min-height:36px; display:flex; align-items:center; padding:0 17px 8px; color:var(--text-secondary); font-size:12px; }
 .match-chat-composer { min-height:56px; display:grid; grid-template-columns:38px minmax(0,1fr) 38px 44px; align-items:center; gap:5px; padding:7px 9px 8px 12px; border-top:1px solid var(--border-subtle); }

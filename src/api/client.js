@@ -106,6 +106,13 @@ export async function getSquadChat(squadId) {
   return payload.messages;
 }
 
+// Squad chat page: the latest messages, or only those newer than `after` (the cursor from the previous call).
+export async function getSquadChatPage(squadId, after = 0) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat?after=${Number(after) || 0}`);
+  if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid squad chat response.');
+  return payload;
+}
+
 export async function postSquadChat(squadId, { body, betId } = {}) {
   const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat`, {
     method: 'POST',

@@ -4,7 +4,7 @@ import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages } from './domain/matchChat.js';
-import { getChatPreviews, getMatchChat, postMatchChat } from './api/client.js';
+import { getChatPreviews, getMatchChat, getSquadChatPage, postMatchChat } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -608,26 +608,37 @@ async function loadBackendSquads() {
   render();
 }
 
+function mapBackendPositions(group, positions) {
+  return positions.map((position) => ({
+    id: `bet-${position.id}`,
+    sourceId: position.id,
+    sourceType: 'bet',
+    groupId: group.id,
+    userId: position.userId,
+    user: position.user || 'Rovva player',
+    selection: normalizeSelection({ eventId: position.eventId, outcome: position.outcome, home: position.home, away: position.away, odds: position.odds }),
+    stake: Number(position.stakeMinor || 0) / 100,
+    potentialReturn: Number(position.potentialReturnMinor || 0) / 100,
+    currentValue: Number(position.stakeMinor || 0) / 100,
+    status: position.status === 'accepted' ? 'open' : position.status,
+    createdAt: position.acceptedAt || position.updatedAt || new Date().toISOString(),
+  }));
+}
+
+// A message that shares a bet shows the position card; everything else is plain text.
+function mapBackendChatMessage(group, message) {
+  const position = message.betId ? group.backendPositions?.find((item) => item.sourceId === message.betId) : null;
+  return { id: message.id, seq: message.seq, groupId: group.id, user: message.name || 'Rovva player', message: message.body, betId: message.betId, kind: position ? 'position' : 'message', pick: position ? { position } : undefined, createdAt: message.createdAt };
+}
+
 async function loadBackendSquadWorkspace(group) {
   try {
-    const [members, messages, positions] = await Promise.all([getSquadMembers(group.backendId), getSquadChat(group.backendId), getSquadPositions(group.backendId)]);
+    const [members, chatPage, positions] = await Promise.all([getSquadMembers(group.backendId), getSquadChatPage(group.backendId), getSquadPositions(group.backendId)]);
     group.members = members.map((member) => ({ id: member.userId, name: member.name || 'Rovva player', handle: member.email ? `@${member.email.split('@')[0]}` : '@rovva-user', pnl: 0 }));
     group.memberCount = group.members.length || group.memberCount;
-    group.backendChat = messages.map((message) => ({ id: message.id, groupId: group.id, user: message.name || 'Rovva player', message: message.body, betId: message.betId, kind: message.betId ? 'pick' : 'message', createdAt: message.createdAt }));
-    group.backendPositions = positions.map((position) => ({
-      id: `bet-${position.id}`,
-      sourceId: position.id,
-      sourceType: 'bet',
-      groupId: group.id,
-      userId: position.userId,
-      user: position.user || 'Rovva player',
-      selection: normalizeSelection({ eventId: position.eventId, outcome: position.outcome, home: position.home, away: position.away, odds: position.odds }),
-      stake: Number(position.stakeMinor || 0) / 100,
-      potentialReturn: Number(position.potentialReturnMinor || 0) / 100,
-      currentValue: Number(position.stakeMinor || 0) / 100,
-      status: position.status === 'accepted' ? 'open' : position.status,
-      createdAt: position.acceptedAt || position.updatedAt || new Date().toISOString(),
-    }));
+    group.backendPositions = mapBackendPositions(group, positions);
+    group.backendChat = chatPage.messages.map((message) => mapBackendChatMessage(group, message));
+    group.chatCursor = chatPage.cursor || 0;
     persistGroups();
   } catch (error) {
     console.error('Could not load squad workspace data', error);
@@ -682,7 +693,7 @@ function groupPostsFor(id) {
 
 function groupChatFor(id) {
   const group = groupById(id);
-  if (group?.backendChat) return group.backendChat;
+  if (group?.backendChat) return [...group.backendChat, ...(squadPending.get(id) || [])];
   return state.groupChat.filter((message) => message.groupId === id).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
 
@@ -1800,6 +1811,81 @@ function syncHomeChatPreviews() {
   if (!document.querySelector('[data-featured-activity]')) { window.clearTimeout(homeChatTimer); homeChatTimer = null; homeChatStarted = false; return; }
   if (!homeChatStarted) { homeChatStarted = true; refreshHomeChatPreviews().then(scheduleHomeChat); }
   else if (!homeChatTimer) scheduleHomeChat();
+}
+
+// Squad chat is live like match chat: only messages newer than the cursor are fetched, the list is updated in
+// place, and a message that fails to send says so instead of looking sent.
+const squadPending = new Map(); // groupId -> messages that are sending or failed (never saved)
+let squadChatTimer = null;
+let squadChatGroupId = null;
+let squadChatBusy = false;
+
+function patchSquadChat(groupId) {
+  const group = groupById(groupId);
+  const card = document.querySelector('[data-group-chat]');
+  const list = card?.querySelector('.group-chat-messages');
+  if (!group || !list || card.dataset.groupId !== groupId) return;
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  list.innerHTML = groupChatMessagesTemplate(group, groupChatFor(groupId));
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+
+async function pollSquadChat(groupId) {
+  const group = groupById(groupId);
+  if (!group?.backendId || !group.joined || squadChatBusy) return;
+  squadChatBusy = true;
+  try {
+    const page = await getSquadChatPage(group.backendId, group.chatCursor || 0);
+    const known = new Set((group.backendChat || []).map((message) => message.id));
+    const fresh = page.messages.filter((message) => !known.has(message.id));
+    if (fresh.some((message) => message.betId && !group.backendPositions?.some((position) => position.sourceId === message.betId))) {
+      group.backendPositions = mapBackendPositions(group, await getSquadPositions(group.backendId));
+    }
+    group.chatCursor = Math.max(group.chatCursor || 0, page.cursor || 0);
+    if (fresh.length) {
+      group.backendChat = [...(group.backendChat || []), ...fresh.map((message) => mapBackendChatMessage(group, message))].slice(-100);
+      patchSquadChat(groupId);
+    }
+  } catch { /* the chat keeps what it has and the next poll retries */ }
+  finally { squadChatBusy = false; }
+}
+
+function scheduleSquadChat(groupId) {
+  window.clearTimeout(squadChatTimer);
+  squadChatTimer = null;
+  const connection = navigator.connection || {};
+  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 5_000 });
+  if (delay === null || squadChatGroupId !== groupId) return; // hidden/offline: resumes from the visibility handler
+  squadChatTimer = window.setTimeout(async () => {
+    if (!document.hidden) await pollSquadChat(groupId);
+    scheduleSquadChat(groupId);
+  }, delay);
+}
+
+function syncSquadChatPolling() {
+  const card = document.querySelector('[data-group-chat]');
+  const groupId = card?.dataset.groupId || null;
+  const group = groupId && groupById(groupId);
+  if (!group?.backendId || !group.joined) { window.clearTimeout(squadChatTimer); squadChatTimer = null; squadChatGroupId = null; return; }
+  const list = card.querySelector('.group-chat-messages');
+  if (list) list.scrollTop = list.scrollHeight;
+  if (groupId === squadChatGroupId) { if (!squadChatTimer) scheduleSquadChat(groupId); return; }
+  squadChatGroupId = groupId;
+  pollSquadChat(groupId).then(() => scheduleSquadChat(groupId));
+}
+
+async function sendSquadChat(group, pending) {
+  pending.status = 'sending';
+  patchSquadChat(group.id);
+  try {
+    const saved = await postSquadChat(group.backendId, { body: pending.message });
+    squadPending.set(group.id, (squadPending.get(group.id) || []).filter((item) => item !== pending));
+    if (!(group.backendChat || []).some((item) => item.id === saved.id)) group.backendChat = [...(group.backendChat || []), mapBackendChatMessage(group, saved)];
+  } catch (error) {
+    pending.status = 'failed';
+    showToast(error instanceof Error ? error.message : 'Message not sent.');
+  }
+  patchSquadChat(group.id);
 }
 
 // Called after every render: polls only while a chat card is on screen, and only fetches messages newer than the cursor.
@@ -3046,11 +3132,8 @@ function groupPostTemplate(post) {
   </article>`;
 }
 
-function groupChatTemplate(group, messages) {
-  const canChat = group.joined;
-  return `<section class="group-chat" aria-label="Group chat">
-    <div class="group-chat-messages" aria-live="polite">
-      ${messages.length ? messages.map((message) => {
+function groupChatMessagesTemplate(group, messages) {
+  return messages.length ? messages.map((message) => {
         const reactions = message.reactions || { fire: 0, agree: 0 };
         const author = `<a class="chat-author" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(message.user)}" data-link>${escapeHtml(message.user)}</a>`;
         const content = message.kind === 'position' && message.pick?.position
@@ -3058,10 +3141,16 @@ function groupChatTemplate(group, messages) {
           : message.kind === 'pick'
           ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · <b>${latestOdds.toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>was ${originalOdds.toFixed(2)}x</em>` : ''}</span>${message.pick?.showStake && message.pick?.stake ? `<small class="shared-stake">Stake · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : 'Add to bet slip'}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
-        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
-      }).join('') : ''}
+        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">Not sent · Tap to retry</button>` : ''}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
+  }).join('') : '';
+}
+
+function groupChatTemplate(group, messages) {
+  const canChat = group.joined;
+  return `<section class="group-chat" data-group-chat data-group-id="${escapeHtml(group.id)}" aria-label="Group chat">
+    <div class="group-chat-messages" aria-live="polite">
+      ${groupChatMessagesTemplate(group, messages)}
     </div>
-    <div class="group-chat-typing ${state.chatTypingGroupId === group.id ? 'visible' : ''}" data-chat-typing>Someone is typing…</div>
     ${canChat
       ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="Say something…" aria-label="Say something to the group" required /><button type="submit" aria-label="Send message">Send</button></form>`
       : '<p class="group-chat-locked">Join this group to join the conversation.</p>'}
@@ -3785,6 +3874,7 @@ function render(preserveScroll = true) {
   setupFeaturedActivity();
   syncMatchChatPolling();
   syncHomeChatPreviews();
+  syncSquadChatPolling();
   const chartElement = document.querySelector('[data-probability-chart]');
   const profileChartElement = document.querySelector('[data-profile-chart]');
   if ((chartElement || profileChartElement) && !chartModule) loadChartModule();
@@ -3872,6 +3962,14 @@ app.addEventListener('click', async (event) => {
     state.menuOpen = false;
     state.accountMenuOpen = false;
     render();
+    return;
+  }
+  const squadRetry = event.target.closest('[data-group-chat-retry]');
+  if (squadRetry) {
+    const groupId = squadRetry.closest('[data-group-chat]')?.dataset.groupId;
+    const group = groupId && groupById(groupId);
+    const pending = group && (squadPending.get(groupId) || []).find((item) => item.id === squadRetry.dataset.groupChatRetry);
+    if (pending) sendSquadChat(group, pending);
     return;
   }
   const chatRetry = event.target.closest('[data-match-chat-retry]');
@@ -5171,17 +5269,6 @@ app.addEventListener('input', (event) => {
     dropdown.innerHTML = searchDropdownTemplate(value);
     dropdown.classList.add('open');
   }
-  if (event.target.matches('[data-group-chat-input]')) {
-    const groupId = event.target.closest('[data-group-chat-form]')?.dataset.groupId;
-    state.chatTypingGroupId = event.target.value.trim() ? groupId : null;
-    const indicator = event.target.closest('.group-chat')?.querySelector('[data-chat-typing]');
-    indicator?.classList.toggle('visible', Boolean(state.chatTypingGroupId));
-    window.clearTimeout(window.__rovvaTypingTimer);
-    window.__rovvaTypingTimer = window.setTimeout(() => {
-      state.chatTypingGroupId = null;
-      indicator?.classList.remove('visible');
-    }, 1400);
-  }
   if (event.target.matches('[data-group-invite-search]')) {
     const query = event.target.value.trim().toLowerCase();
     event.target.closest('.group-invite-modal')?.querySelectorAll('[data-invite-candidate]').forEach((candidate) => {
@@ -5439,8 +5526,9 @@ app.addEventListener('submit', (event) => {
       createdAt: new Date().toISOString(),
     };
     if (group.backendId) {
-      group.backendChat = [...(group.backendChat || []), nextMessage];
-      postSquadChat(group.backendId, { body: message }).catch((error) => showToast(error.message || 'Could not send message.'));
+      const pending = { ...nextMessage, id: `local-${nextMessage.id}`, status: 'sending' };
+      squadPending.set(groupId, [...(squadPending.get(groupId) || []), pending]);
+      sendSquadChat(group, pending);
     } else state.groupChat = [...state.groupChat, nextMessage];
     state.chatTypingGroupId = null;
     state.chatReadAt[groupId] = new Date().toISOString();
@@ -5528,7 +5616,7 @@ loadBackendSquads();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); if (homeChatStarted) refreshHomeChatPreviews().then(scheduleHomeChat); }
+  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); if (homeChatStarted) refreshHomeChatPreviews().then(scheduleHomeChat); if (squadChatGroupId) pollSquadChat(squadChatGroupId).then(() => scheduleSquadChat(squadChatGroupId)); }
   schedulePositionRefresh();
 });
 

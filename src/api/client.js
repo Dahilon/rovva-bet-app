@@ -174,3 +174,10 @@ export async function postMatchChat(eventId, { body, displayName, betId } = {}) 
   if (!payload?.message?.id) throw new Error('Backend returned an invalid chat response.');
   return payload.message;
 }
+
+// The latest messages for several matches in one request (home featured card).
+export async function getChatPreviews(eventIds, limit = 12) {
+  const payload = await request(`/api/chat/previews?eventIds=${encodeURIComponent(eventIds.join(','))}&limit=${Number(limit) || 12}`);
+  if (!payload?.previews || typeof payload.previews !== 'object') throw new Error('Backend returned an invalid chat preview response.');
+  return payload.previews;
+}

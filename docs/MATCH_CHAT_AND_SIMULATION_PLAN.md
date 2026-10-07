@@ -92,3 +92,13 @@ Status date: 6 October 2026. Fake-money, unlicensed demo; nothing here is for pr
 Run it: `ROVVA_SIMULATION=1 npm run replay` (or `npm run server`) in `rovva-bet-backend`. Settings: `ROVVA_SIM_USERS` (400), `ROVVA_SIM_MAX_CROWD` (250), `ROVVA_SIM_LIVE_MSGS_PER_MIN` (24), `ROVVA_SIM_SEED` (1), `ROVVA_SIM_INTERVAL_MS` (2000).
 
 Known limits: a fixed phrase library eventually repeats in long sessions (the optional model-generated phrase pools in the plan would extend it); simulated chat does not yet react to real users' messages; no demo chip on simulated messages yet (the `synthetic` flag is already in the chat payload).
+
+**Phase 3 done (7 Oct 2026):** simulated users now place fake-money bets, and the home featured card shows the live chat.
+
+- Bets go through the real routes in-process (`server/sim/invoke.js`): `POST /api/quotes`, then `POST /api/bets` with an idempotency key, so quotes, wallets, the ledger, audit and price-changed rejections are all exercised. A marker only the in-process caller can set (`server/sim/trust.js`) identifies the simulated user; a request over the network with the same header is ignored.
+- Behavior: outcome choice follows the odds with personality (supporters back their club, degens like longshots, newbies like favourites); stakes are a small share of the balance in multiples of five; bet volume follows the same importance/crowd model as chat (a live derby up to about 6 bets a minute); a moved price triggers one re-quote; about a third of bets are announced in chat as picks linked to the poster's real bet.
+- Verified: every simulated wallet reconciles with its ledger (opening balance plus ledger movement equals balance), no negative balances, no duplicate tickets, picks link to the poster's own bets; the same checks pass against PostgreSQL. `npm run sim:purge` removes simulated users with their bets, ledger entries, wallets and chat.
+- Home featured card: `GET /api/chat/previews` returns the latest messages for several matches in one request (revalidated with ETag); the card's rotating ticker now shows real messages, with loading, empty and unavailable states, and polls every 8 s (slower on weak connections, paused when hidden).
+- Log line every minute shows messages, bets placed and the top rejection reasons (`ROVVA_SIM_REPORT_MS` to change).
+
+Next: Phase 4 (squad chat on the same pattern, live page, the squad polling fix) and Phase 5 (load harness on PostgreSQL).

@@ -4,7 +4,7 @@ import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages } from './domain/matchChat.js';
-import { getMatchChat, postMatchChat } from './api/client.js';
+import { getChatPreviews, getMatchChat, postMatchChat } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -1672,7 +1672,22 @@ function matchChatMessages(event) {
 }
 
 function featuredActivityItem(message) {
-  return `<div class="featured-activity-item"><i class="featured-avatar ${message.avatar}">${escapeHtml(message.user.charAt(0).toUpperCase())}</i><span><b>${escapeHtml(message.user)}</b><small>${escapeHtml(message.message)}</small></span></div>`;
+  const avatar = message.avatar || avatarGradientClass(message.userId || message.user);
+  return `<div class="featured-activity-item"><i class="featured-avatar ${avatar}">${escapeHtml(message.user.charAt(0).toUpperCase())}</i><span><b>${escapeHtml(message.user)}</b><small>${escapeHtml(message.message)}</small></span></div>`;
+}
+
+// The home featured card shows the same live chat as the match page: the latest real messages for that match.
+function featuredChatMessages(event) {
+  return matchChatFor(event.id).messages.slice(-12).map((message) => ({ user: message.name || 'Rovva player', message: message.body, userId: message.userId }));
+}
+
+function featuredActivityTemplate(event, step) {
+  const messages = featuredChatMessages(event);
+  const chat = matchChatFor(event.id);
+  const body = messages.length
+    ? `<div class="featured-activity-window"><div class="featured-activity-track">${Array.from({ length: Math.min(3, messages.length) }, (_, index) => featuredActivityItem(messages[(step + index) % messages.length])).join('')}</div></div>`
+    : `<div class="featured-activity-window"><p class="match-chat-empty" role="status">${chat.status === 'loading' ? 'Loading chat…' : chat.status === 'error' ? 'Chat is unavailable right now.' : 'No messages yet. Be the first to say something.'}</p></div>`;
+  return `<div class="featured-activity" data-featured-activity="${escapeHtml(event.id)}" aria-label="Live match chat preview">${body}</div>`;
 }
 
 // Live match chat state: messages come from the backend; sends are shown immediately and confirmed or marked "not sent".
@@ -1736,6 +1751,55 @@ function scheduleMatchChat(eventId) {
     if (!document.hidden) await pollMatchChat(eventId);
     scheduleMatchChat(eventId);
   }, delay);
+}
+
+let homeChatTimer = null;
+let homeChatStarted = false;
+let homeChatBusy = false;
+
+// One request refreshes the chat of every featured match; the card reads from the same store as the match page.
+async function refreshHomeChatPreviews() {
+  if (homeChatBusy) return;
+  homeChatBusy = true;
+  try {
+    const featured = featuredEventsNow();
+    if (!featured.length) return;
+    const previews = await getChatPreviews(featured.slice(0, 8).map((event) => event.id), 12);
+    const visibleId = featured[state.featuredIndex % featured.length]?.id;
+    let rebuild = false;
+    for (const [id, preview] of Object.entries(previews)) {
+      const chat = matchChatFor(id);
+      const before = chat.messages.length;
+      chat.messages = mergeChatMessages(chat.messages, preview.messages);
+      chat.chatting = Number(preview.chatting) || 0;
+      chat.status = 'ready';
+      if (id === visibleId && ((before === 0 && chat.messages.length > 0) || (before < 4 && chat.messages.length >= 4))) rebuild = true;
+    }
+    if (rebuild) render();
+  } catch {
+    // Previews are optional: the card keeps its last messages, or says chat is unavailable instead of loading forever.
+    for (const event of featuredEventsNow()) { const chat = matchChatFor(event.id); if (!chat.messages.length) chat.status = 'error'; }
+  }
+  finally { homeChatBusy = false; }
+}
+
+function scheduleHomeChat() {
+  window.clearTimeout(homeChatTimer);
+  homeChatTimer = null;
+  if (!document.querySelector('[data-featured-activity]')) return;
+  const connection = navigator.connection || {};
+  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 8_000 });
+  if (delay === null) return; // hidden/offline: resumes from the visibility handler
+  homeChatTimer = window.setTimeout(async () => {
+    if (!document.hidden) await refreshHomeChatPreviews();
+    scheduleHomeChat();
+  }, delay);
+}
+
+function syncHomeChatPreviews() {
+  if (!document.querySelector('[data-featured-activity]')) { window.clearTimeout(homeChatTimer); homeChatTimer = null; homeChatStarted = false; return; }
+  if (!homeChatStarted) { homeChatStarted = true; refreshHomeChatPreviews().then(scheduleHomeChat); }
+  else if (!homeChatTimer) scheduleHomeChat();
 }
 
 // Called after every render: polls only while a chat card is on screen, and only fetches messages newer than the cursor.
@@ -1873,7 +1937,6 @@ function featuredTemplate() {
     ? settled ? 'HISTORICAL REPLAY · FULL TIME' : event.replayMinute ? `HISTORICAL REPLAY · ${event.replayMinute}` : `HISTORICAL REPLAY · ${fixtureTimeLabel(event)}`
     : event.status === 'live' ? `${t('Live')} · ${event.startsAt.replace('Live · ', '')}` : fixtureTimeLabel(event);
   const probabilities = eventProbabilities(event);
-  const activityMessages = featuredActivityMessages(event);
   const activityStep = featuredActivitySteps.get(event.id) || 0;
   return `<section class="featured-wrap" aria-label="Featured match">
     <article class="featured-match ${state.featuredDirection ? `slide-${state.featuredDirection}` : ''}">
@@ -1891,9 +1954,7 @@ function featuredTemplate() {
             const buttonText = settled ? 'Final' : !available ? unavailable ? `${Math.round(probability)}%` : '—' : `${Math.round(probability)}%`;
             return `<div class="featured-bet-row outcome-${key}"><span class="featured-participant">${participantBadge(event, key)}<span><b>${escapeHtml(label)}</b><small>${escapeHtml(detail)}</small></span></span><em>${settled ? 'Final' : available ? `${Number(event.odds[key]).toFixed(2)}x` : '—'}</em><button class="${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}>${buttonText}</button></div>`;
           }).join('')}
-          <div class="featured-activity" data-featured-activity="${escapeHtml(event.id)}" aria-label="Simulated featured chat preview">
-            <div class="featured-activity-window"><div class="featured-activity-track">${Array.from({ length: 3 }, (_, index) => featuredActivityItem(activityMessages[(activityStep + index) % activityMessages.length])).join('')}</div></div>
-          </div>
+          ${featuredActivityTemplate(event, activityStep)}
         </div>
         ${featuredChartTemplate(event)}
       </div>
@@ -3640,13 +3701,15 @@ function setupFeaturedActivity() {
   if (!track) return;
   const event = eventById(activity.dataset.featuredActivity);
   if (!event) return;
-  const messages = matchChatMessages(event);
+  if (featuredChatMessages(event).length < 4) return; // fewer than four messages stay still; the ticker needs a few to rotate
   const schedule = () => {
     featuredActivityTimer = window.setTimeout(() => {
       if (!track.isConnected) return;
       if (document.hidden) { schedule(); return; }
       const first = track.firstElementChild;
       const step = featuredActivitySteps.get(event.id) || 0;
+      const messages = featuredChatMessages(event);
+      if (messages.length < 4) { schedule(); return; }
       track.insertAdjacentHTML('beforeend', featuredActivityItem(messages[(step + 3) % messages.length]));
       const incoming = track.lastElementChild;
       featuredActivitySteps.set(event.id, (step + 1) % messages.length);
@@ -3721,6 +3784,7 @@ function render(preserveScroll = true) {
   setupFeaturedAutoplay();
   setupFeaturedActivity();
   syncMatchChatPolling();
+  syncHomeChatPreviews();
   const chartElement = document.querySelector('[data-probability-chart]');
   const profileChartElement = document.querySelector('[data-profile-chart]');
   if ((chartElement || profileChartElement) && !chartModule) loadChartModule();
@@ -5464,7 +5528,7 @@ loadBackendSquads();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); }
+  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); if (homeChatStarted) refreshHomeChatPreviews().then(scheduleHomeChat); }
   schedulePositionRefresh();
 });
 

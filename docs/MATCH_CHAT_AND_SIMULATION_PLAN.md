@@ -75,3 +75,20 @@ Status date: 6 October 2026. Fake-money, unlicensed demo; nothing here is for pr
 - A laptop shows hundreds to a few thousand clients; 100k concurrent users needs a cloud test and a realtime layer.
 - Abuse and moderation are required before real people chat.
 - Decide: language mix for bots, default bot counts for a big vs small match, and whether to show a "demo" chip on simulated messages during outside demos.
+
+## Status (7 Oct 2026)
+
+**Phase 1 done:** real match chat (backend, store parity, migration 007, frontend card with send/retry states).
+
+**Phase 2 done (chat only; bets are Phase 3):** `server/sim/` in the backend.
+
+- Decisions applied: bots speak English and Amharic (Latin-script and Ge'ez), in an Arada street voice mixed with betting-forum tone; crowd size follows how live and how important the match is.
+- Importance (`importance.js`): competition weight, club fame (including Ethiopian clubs), derbies, and time to kickoff. A live derby gets a crowd of 250 and about 24 messages a minute; an ordinary live match about 100 and 11; a big match next week 20 and under one a minute; a small one next week a handful; matches more than two weeks away are silent.
+- Population (`personas.js`): 400 deterministic synthetic users (`sim-0001`...), seven personalities (Arada fan, analyst, sharp, degen, lurker, newbie, banter) with club loyalties and language mixes.
+- Voice (`phrases.js`): about 170 lines in 20 situations, with slots filled from the match (teams, score, scorer, odds, price swings). Amharic is short and common and needs native review before outsiders see it.
+- Engine (`engine.js`): reacts to goals (supporters cheer or groan), kickoff, half-time, full-time and price swings, plus background talk that bursts after big moments. Nobody speaks twice within 90 s; recent lines are not repeated.
+- Guardrails: `ROVVA_SIMULATION=1` only, refuses `NODE_ENV=production`, users flagged `is_synthetic`, `npm run sim:purge` removes them (users with bets are kept).
+
+Run it: `ROVVA_SIMULATION=1 npm run replay` (or `npm run server`) in `rovva-bet-backend`. Settings: `ROVVA_SIM_USERS` (400), `ROVVA_SIM_MAX_CROWD` (250), `ROVVA_SIM_LIVE_MSGS_PER_MIN` (24), `ROVVA_SIM_SEED` (1), `ROVVA_SIM_INTERVAL_MS` (2000).
+
+Known limits: a fixed phrase library eventually repeats in long sessions (the optional model-generated phrase pools in the plan would extend it); simulated chat does not yet react to real users' messages; no demo chip on simulated messages yet (the `synthetic` flag is already in the chat payload).

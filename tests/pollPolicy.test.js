@@ -25,3 +25,10 @@ test('backs off only when quiet, and never past one minute', () => {
 test('replay tooling keeps its fast cadence', () => {
   assert.equal(pollDelayMs({ replay: true }), 1_000);
 });
+
+test('a faster base interval scales with connection quality', () => {
+  assert.equal(pollDelayMs({ baseMs: 5_000 }), 5_000);
+  assert.equal(pollDelayMs({ baseMs: 5_000, effectiveType: '3g' }), 7_500);
+  assert.equal(pollDelayMs({ baseMs: 5_000, effectiveType: '2g' }), 15_000);
+  assert.equal(pollDelayMs({ baseMs: 5_000, hidden: true }), null);
+});

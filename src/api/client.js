@@ -157,3 +157,20 @@ export async function settleBet({ betId, result, reason }) {
   if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid settlement response.');
   return payload;
 }
+
+// Match chat: reads are public and only return messages newer than the cursor; posting needs the user's session.
+export async function getMatchChat(eventId, after = 0) {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat?after=${Number(after) || 0}`);
+  if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid chat response.');
+  return payload;
+}
+
+export async function postMatchChat(eventId, { body, displayName, betId } = {}) {
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body, displayName, betId }),
+  });
+  if (!payload?.message?.id) throw new Error('Backend returned an invalid chat response.');
+  return payload.message;
+}

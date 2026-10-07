@@ -3,6 +3,8 @@ import { getReplay, controlReplay, apiBaseUrl } from './api/client.js';
 import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
+import { chatLabel, mergeChatMessages } from './domain/matchChat.js';
+import { getMatchChat, postMatchChat } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -1673,19 +1675,108 @@ function featuredActivityItem(message) {
   return `<div class="featured-activity-item"><i class="featured-avatar ${message.avatar}">${escapeHtml(message.user.charAt(0).toUpperCase())}</i><span><b>${escapeHtml(message.user)}</b><small>${escapeHtml(message.message)}</small></span></div>`;
 }
 
+// Live match chat state: messages come from the backend; sends are shown immediately and confirmed or marked "not sent".
+const matchChats = new Map();
+function matchChatFor(eventId) {
+  if (!matchChats.has(eventId)) matchChats.set(eventId, { messages: [], pending: [], cursor: 0, chatting: 0, status: 'loading' });
+  return matchChats.get(eventId);
+}
+
+function matchChatItemTemplate(item) {
+  const key = item.id || item.clientId;
+  return `<div class="featured-activity-item match-chat-item ${item.status === 'sending' ? 'is-sending' : ''}" data-chat-key="${escapeHtml(key)}"><i class="featured-avatar ${avatarGradientClass(item.userId || item.name)}">${escapeHtml(String(item.name || '?').charAt(0).toUpperCase())}</i><span><b>${escapeHtml(item.name || 'Rovva player')}</b><small>${escapeHtml(item.body)}</small>${item.status === 'failed' ? `<button type="button" class="match-chat-failed" data-match-chat-retry="${escapeHtml(item.clientId)}">Not sent · Tap to retry</button>` : ''}</span></div>`;
+}
+
+function matchChatListTemplate(chat) {
+  const items = [...chat.messages, ...chat.pending];
+  if (items.length) return items.map(matchChatItemTemplate).join('');
+  if (chat.status === 'error') return '<p class="match-chat-empty" role="status">Chat is unavailable right now. <button type="button" class="match-chat-failed" data-match-chat-reload>Retry</button></p>';
+  return `<p class="match-chat-empty" role="status">${chat.status === 'loading' ? 'Loading chat…' : 'No messages yet. Be the first to say something.'}</p>`;
+}
+
+// Updates only the chat card in place, so typing in the composer is never interrupted by a full re-render.
+function patchMatchChat(eventId) {
+  const chat = matchChatFor(eventId);
+  const count = document.querySelector('[data-match-chat-count]');
+  if (count) count.textContent = chatLabel(chat.chatting);
+  const list = document.querySelector('[data-match-chat-list]');
+  if (!list || list.dataset.matchChatList !== eventId) return;
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  list.innerHTML = matchChatListTemplate(chat);
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+
+let matchChatTimer = null;
+let matchChatEventId = null;
+let matchChatBusy = false;
+
+async function pollMatchChat(eventId) {
+  if (matchChatBusy) return;
+  matchChatBusy = true;
+  const chat = matchChatFor(eventId);
+  try {
+    const payload = await getMatchChat(eventId, chat.cursor);
+    chat.messages = mergeChatMessages(chat.messages, payload.messages);
+    chat.cursor = Math.max(chat.cursor, Number(payload.cursor) || 0);
+    chat.chatting = Number(payload.chatting) || 0;
+    chat.status = 'ready';
+  } catch {
+    if (!chat.messages.length) chat.status = 'error';
+  } finally { matchChatBusy = false; }
+  patchMatchChat(eventId);
+}
+
+function scheduleMatchChat(eventId) {
+  window.clearTimeout(matchChatTimer);
+  matchChatTimer = null;
+  const connection = navigator.connection || {};
+  const delay = pollDelayMs({ hidden: document.hidden, online: state.online, saveData: Boolean(connection.saveData), effectiveType: connection.effectiveType || '', baseMs: 5_000 });
+  if (delay === null || matchChatEventId !== eventId) return; // hidden/offline: resumes from the visibility handler
+  matchChatTimer = window.setTimeout(async () => {
+    if (!document.hidden) await pollMatchChat(eventId);
+    scheduleMatchChat(eventId);
+  }, delay);
+}
+
+// Called after every render: polls only while a chat card is on screen, and only fetches messages newer than the cursor.
+function syncMatchChatPolling() {
+  const card = document.querySelector('[data-match-chat-card]');
+  const eventId = card?.dataset.eventId || null;
+  if (!eventId) { window.clearTimeout(matchChatTimer); matchChatTimer = null; matchChatEventId = null; return; }
+  const list = document.querySelector('[data-match-chat-list]');
+  if (list) list.scrollTop = list.scrollHeight;
+  if (eventId === matchChatEventId) { if (!matchChatTimer) scheduleMatchChat(eventId); return; }
+  matchChatEventId = eventId;
+  pollMatchChat(eventId).then(() => scheduleMatchChat(eventId));
+}
+
+async function sendMatchChat(eventId, body, existing = null) {
+  const chat = matchChatFor(eventId);
+  const item = existing || { clientId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: state.user?.name || 'You', userId: state.user?.id || 'demo-user', body };
+  item.status = 'sending';
+  if (!existing) chat.pending.push(item);
+  patchMatchChat(eventId);
+  try {
+    const message = await postMatchChat(eventId, { body, displayName: state.user?.name });
+    chat.pending = chat.pending.filter((entry) => entry !== item);
+    chat.messages = mergeChatMessages(chat.messages, [message]);
+    chat.chatting = Math.max(chat.chatting, 1); // you are chatting now; the next poll brings the exact count
+  } catch (error) {
+    item.status = 'failed';
+    showToast(error instanceof Error ? error.message : 'Message not sent.');
+  }
+  patchMatchChat(eventId);
+}
+
 function matchChatTemplate(event) {
-  const messages = matchChatMessages(event);
-  const step = featuredActivitySteps.get(event.id) || 0;
-  return `<section class="match-chat-card ${state.matchChatOpen ? 'is-open' : ''}" aria-label="Demo chat preview; messages are local to this browser">
+  const chat = matchChatFor(event.id);
+  return `<section class="match-chat-card ${state.matchChatOpen ? 'is-open' : ''}" data-match-chat-card data-event-id="${escapeHtml(event.id)}" aria-label="Match chat">
     <header class="match-chat-heading">
-      <strong>3 chatting</strong>
+      <strong data-match-chat-count>${escapeHtml(chatLabel(chat.chatting))}</strong>
       <button type="button" data-match-chat-toggle aria-label="${state.matchChatOpen ? 'Collapse' : 'Expand'} chat" aria-expanded="${state.matchChatOpen}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
     </header>
-    ${state.matchChatOpen ? `<div class="featured-activity match-chat-activity" data-featured-activity="${escapeHtml(event.id)}" aria-label="Rotating simulated match chat messages">
-      <div class="featured-activity-window"><div class="featured-activity-track">${Array.from({ length: 3 }, (_, index) => featuredActivityItem(messages[(step + index) % messages.length])).join('')}</div></div>
-    </div>
-    <div class="match-chat-typing" aria-live="polite">matchfan is typing...</div>
-    <form class="match-chat-composer" data-match-chat-form data-event-id="${escapeHtml(event.id)}" aria-label="Send a local demo chat message">
+    ${state.matchChatOpen ? `<div class="match-chat-activity match-chat-scroll" data-match-chat-list="${escapeHtml(event.id)}" role="log" aria-live="polite" aria-label="Match chat messages">${matchChatListTemplate(chat)}</div>
+    <form class="match-chat-composer" data-match-chat-form data-event-id="${escapeHtml(event.id)}" aria-label="Send a chat message">
       <div class="match-chat-add-wrap"><button class="match-chat-icon-button" type="button" data-match-chat-add aria-label="Add a match reaction">+</button><div class="match-chat-add-menu" data-match-chat-add-menu hidden><button type="button" data-match-chat-insert="⚽ ">⚽ Football</button><button type="button" data-match-chat-insert="📊 ">📊 Match thought</button></div></div>
       <input name="message" type="text" maxlength="240" autocomplete="off" placeholder="Say something..." aria-label="Message" />
       <button class="match-chat-icon-button match-chat-emoji" type="button" data-match-chat-emoji aria-label="Add emoji">☺</button>
@@ -3629,6 +3720,7 @@ function render(preserveScroll = true) {
   setupFeaturedChart();
   setupFeaturedAutoplay();
   setupFeaturedActivity();
+  syncMatchChatPolling();
   const chartElement = document.querySelector('[data-probability-chart]');
   const profileChartElement = document.querySelector('[data-profile-chart]');
   if ((chartElement || profileChartElement) && !chartModule) loadChartModule();
@@ -3716,6 +3808,18 @@ app.addEventListener('click', async (event) => {
     state.menuOpen = false;
     state.accountMenuOpen = false;
     render();
+    return;
+  }
+  const chatRetry = event.target.closest('[data-match-chat-retry]');
+  if (chatRetry) {
+    const eventId = chatRetry.closest('[data-match-chat-list]')?.dataset.matchChatList;
+    const item = eventId && matchChatFor(eventId).pending.find((entry) => entry.clientId === chatRetry.dataset.matchChatRetry);
+    if (item) sendMatchChat(eventId, item.body, item);
+    return;
+  }
+  if (event.target.closest('[data-match-chat-reload]')) {
+    const eventId = document.querySelector('[data-match-chat-card]')?.dataset.eventId;
+    if (eventId) { matchChatFor(eventId).status = 'loading'; patchMatchChat(eventId); pollMatchChat(eventId); }
     return;
   }
   if (event.target.closest('[data-match-chat-toggle]')) {
@@ -5042,10 +5146,8 @@ app.addEventListener('submit', (event) => {
     const message = new FormData(event.target).get('message')?.toString().trim() || '';
     const eventId = event.target.dataset.eventId;
     if (!message || !eventId) return;
-    const messages = localMatchChatMessages.get(eventId) || [];
-    messages.push({ user: 'you', message, avatar: 'avatar-one' });
-    localMatchChatMessages.set(eventId, messages.slice(-12));
-    render();
+    event.target.reset();
+    sendMatchChat(eventId, message);
     document.querySelector('.match-chat-composer input[name="message"]')?.focus();
     return;
   }
@@ -5362,7 +5464,7 @@ loadBackendSquads();
 bootstrapAuth();
 schedulePositionRefresh();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); }
+  if (!document.hidden) { unchangedPolls = 0; refreshPositions(); if (matchChatEventId) pollMatchChat(matchChatEventId).then(() => scheduleMatchChat(matchChatEventId)); }
   schedulePositionRefresh();
 });
 

@@ -129,3 +129,9 @@ Next: Phase 5 (load harness on PostgreSQL) and moderation (report/block) before 
 To see the crowd in the dev app: set `ROVVA_SIMULATION=1` in the backend `.env`, run `npm run db:migrate`, and restart `npm run dev`.
 
 Still open before real users: report and block, abuse handling, a connection pooler, cloud load test, native review of the Amharic.
+
+**Crowd answers real people (7 Oct 2026):** when a real person writes in a match chat, one or two simulated users reply 3-16 seconds later, addressing them by name ("@Meron ...") in the viewer's language. A greeting is greeted back, a question gets an opinion or a pick with odds, anything else gets a light reaction. It never answers history from before it started watching, never answers other bots, answers each person at most once every 20 seconds, and always finds someone to reply even in a small crowd. Squad chat replies are not done yet.
+
+**Guard against lost store methods:** `test/storeParity.test.js` fails if the development store and the PostgreSQL store stop offering the same methods.
+
+**Measured for the low-data plan (where the 85 kB of first-load JavaScript goes, gzipped, by feature):** event page and markets about 27 kB, squad and social about 25 kB, wallet / My Bets / profile about 15 kB, home and sports about 12 kB, demo and replay tooling about 5 kB. Splitting squad, account and demo tooling into lazily loaded modules could take first-load JS from about 85 kB to about 45-50 kB, but it means moving large parts of `main.js`, so it needs a quiet window with nobody else editing that file.

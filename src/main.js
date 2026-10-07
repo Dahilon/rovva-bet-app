@@ -3217,7 +3217,7 @@ function groupChatMessagesTemplate(group, messages) {
         const content = message.kind === 'position' && message.pick?.position
           ? squadPositionCardTemplate(message.pick.position, { chat: true })
           : message.kind === 'pick'
-          ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · <b>${latestOdds.toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>was ${originalOdds.toFixed(2)}x</em>` : ''}</span>${message.pick?.showStake && message.pick?.stake ? `<small class="shared-stake">Stake · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : 'Add to bet slip'}</button></div>`; })()
+          ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · Got in at <b>${(originalOdds || latestOdds).toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>now ${latestOdds.toFixed(2)}x ${latestOdds > originalOdds ? '▲' : '▼'}</em>` : ''}</span>${message.pick?.stake ? `<small class="shared-stake">Staked · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : `Bet on this${message.pick?.stake ? ` · ${currency(message.pick.stake)}` : ''}`}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
         return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">${t('Not sent · Tap to retry')}</button>` : ''}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
   }).join('') : '';
@@ -3584,10 +3584,17 @@ function squadPositionCardTemplate(position, { chat = false } = {}) {
   const payout = Number(position.potentialReturn || 0);
   const statusLabel = position.status === 'won' ? 'WON' : position.status === 'lost' ? 'LOST' : position.status === 'void' ? 'VOID' : position.status === 'cashed_out' ? 'CASHED OUT' : position.status === 'live' ? 'LIVE' : 'OPEN';
   const resultTone = position.status === 'lost' ? 'lost' : position.status === 'won' || !settled ? 'positive' : 'neutral';
-  const body = `<div class="squad-position-market"><span>${escapeHtml(market)}</span><b class="squad-position-status ${resultTone}">${statusLabel}</b></div><strong class="squad-position-direction">${escapeHtml(direction)}</strong><p>@ ${odds.toFixed(2)}x · To win ${currency(payout)}</p><div class="squad-position-values"><div><small>Cost</small><strong>${currency(stake)}</strong></div><div><small>${settled ? (position.status === 'won' ? 'Payout' : 'Current') : 'Current'}</small><strong class="${resultTone}">${currency(settled && position.status === 'lost' ? 0 : settled ? payout : current)}</strong></div></div>`;
+  const liveOdds = Number(event?.odds?.[selection.outcome] || 0);
+  const oddsMove = !settled && liveOdds && odds ? (liveOdds > odds ? 'up' : liveOdds < odds ? 'down' : '') : '';
+  const nowLine = !settled && liveOdds ? `<small class="squad-position-now ${oddsMove}">Now ${liveOdds.toFixed(2)}x${oddsMove === 'up' ? ' ▲' : oddsMove === 'down' ? ' ▼' : ''}</small>` : '';
+  const isMine = position.userId === state.user?.id || position.user === 'You' || (state.user?.name && position.user === state.user.name);
+  const canBet = !settled && !isMine && Boolean(selection.eventId) && Boolean(event) && ['scheduled', 'live'].includes(event.status) && event.marketAvailable !== false;
+  // Opens the match with the same side and the same stake in the bet slip, at today's price. Nothing is placed until the person confirms.
+  const betButton = canBet ? `<button type="button" class="squad-position-bet" data-bet-on-position="${escapeHtml(selection.eventId)}" data-outcome="${escapeHtml(selection.outcome)}" data-stake="${stake}">Bet on this · ${currency(stake)}</button>` : '';
+  const body = `<div class="squad-position-market"><span>${escapeHtml(market)}</span><b class="squad-position-status ${resultTone}">${statusLabel}</b></div><strong class="squad-position-direction">${escapeHtml(direction)}</strong><p>Got in at <b>${odds.toFixed(2)}x</b> · To win ${currency(payout)}</p>${nowLine}<div class="squad-position-values"><div><small>Staked</small><strong>${currency(stake)}</strong></div><div class="squad-position-exit"><small>${settled ? (position.status === 'won' ? 'Payout' : 'Result') : 'Exit now'}</small><strong class="${resultTone}">${currency(settled && position.status === 'lost' ? 0 : settled ? payout : current)}</strong></div></div>`;
   const openMatchAttrs = selection.eventId ? ` data-open-squad-position="${escapeHtml(selection.eventId)}" tabindex="0" role="link"` : '';
-  if (chat) return `<article class="squad-position-card squad-position-card-chat ${resultTone}"${openMatchAttrs}>${body}</article>`;
-  return `<article class="squad-position-entry"><header><div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(position.groupId), position.user)}">${escapeHtml(position.user.charAt(0))}</div><strong>${escapeHtml(position.user)}</strong><small>${escapeHtml(formatTimestamp(position.createdAt))}</small></header><div class="squad-position-card ${resultTone}"${openMatchAttrs}>${body}${!settled ? `<footer><button type="button" data-squad-position-action="buy" data-position-id="${escapeHtml(position.id)}">Buy more</button><button type="button" data-squad-position-action="sell" data-position-id="${escapeHtml(position.id)}">Sell</button><button type="button" class="squad-position-share" data-share-squad-position="${escapeHtml(position.id)}" aria-label="Share position to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5 16-3-6-8-2Z"/></svg></button></footer>` : ''}</div></article>`;
+  if (chat) return `<article class="squad-position-card squad-position-card-chat ${resultTone}"${openMatchAttrs}>${body}${betButton}</article>`;
+  return `<article class="squad-position-entry"><header><div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(position.groupId), position.user)}">${escapeHtml(position.user.charAt(0))}</div><strong>${escapeHtml(position.user)}</strong><small>${escapeHtml(formatTimestamp(position.createdAt))}</small></header><div class="squad-position-card ${resultTone}"${openMatchAttrs}>${body}${!settled ? `<footer>${betButton}${isMine ? `<button type="button" class="squad-position-share" data-share-squad-position="${escapeHtml(position.id)}" aria-label="Share position to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5 16-3-6-8-2Z"/></svg></button>` : ''}</footer>` : ''}</div></article>`;
 }
 
 function squadPositionsTemplate(group, posts) {
@@ -5292,12 +5299,6 @@ app.addEventListener('click', async (event) => {
     showToast('Position shared to chat.');
     return;
   }
-  const squadPositionAction = event.target.closest('[data-squad-position-action]');
-  if (squadPositionAction) {
-    const action = squadPositionAction.dataset.squadPositionAction === 'buy' ? 'Buy more' : 'Sell';
-    showToast(`${action} is available in the connected trading flow.`);
-    return;
-  }
   const groupPanelTab = event.target.closest('[data-group-panel-tab]');
   if (groupPanelTab) {
     state.groupPanelTab = groupPanelTab.dataset.groupPanelTab;
@@ -5363,11 +5364,23 @@ app.addEventListener('click', async (event) => {
     render();
     return;
   }
+  const betOnPosition = event.target.closest('[data-bet-on-position]');
+  if (betOnPosition) {
+    const eventId = betOnPosition.dataset.betOnPosition;
+    const target = eventById(eventId);
+    state.selected = [normalizeSelection({ eventId, outcome: betOnPosition.dataset.outcome, home: target?.home, away: target?.away, odds: target?.odds?.[betOnPosition.dataset.outcome] })];
+    state.stake = Number(betOnPosition.dataset.stake) || 0;
+    persistTicket();
+    navigate(`/event/${encodeURIComponent(eventId)}`);
+    return;
+  }
   const loadChatPick = event.target.closest('[data-load-chat-pick]');
   if (loadChatPick) {
     const message = state.groupChat.find((item) => item.id === loadChatPick.dataset.loadChatPick);
     if (!message?.pick?.selection) return;
-    state.selected = [normalizeSelection(message.pick.selection)];
+    // Same side and same stake as the person who shared it, but at today's price; nothing is placed until they confirm.
+    const sharedEvent = eventById(message.pick.selection.eventId);
+    state.selected = [normalizeSelection({ ...message.pick.selection, odds: sharedEvent?.odds?.[message.pick.selection.outcome] ?? message.pick.selection.odds })];
     state.stake = Number(message.pick.stake || 0);
     persistTicket();
     navigate(`/event/${message.pick.selection.eventId}`);

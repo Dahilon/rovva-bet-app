@@ -3114,3 +3114,13 @@ body.modal-open { overflow:hidden; }
 .squad-dock .squad-share-actions { margin-top:calc(12px - 6px * var(--p)); margin-bottom:calc(30px - 20px * var(--p)); }
 .squad-dock .squad-share-actions button { min-height:calc(58px - 18px * var(--p)); }
 @media (prefers-reduced-motion: reduce) { .squad-dock-full .squad-invite-card { transform:none; } }
+
+/* Shared positions: odds they got in at first, today's price smaller, and a button that opens the match with their stake in the slip. */
+.squad-position-card>p b { color:#fff; }
+.squad-position-now { color:rgba(236,255,244,.62); font-size:12px; font-weight:650; }
+.squad-position-now.up { color:#7ef0a8; }
+.squad-position-now.down { color:#ff9aa6; }
+.squad-position-exit strong { font-size:13px; font-weight:650; opacity:.85; }
+.squad-position-exit small { font-size:10px; }
+.squad-position-bet { justify-self:start; margin-top:4px; padding:10px 16px; border:0; border-radius:999px; background:#fff; color:#06361c; font-size:13px; font-weight:800; cursor:pointer; }
+.squad-position-bet:hover { filter:brightness(.94); }

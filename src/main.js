@@ -1714,7 +1714,7 @@ function matchChatItemTemplate(item) {
 }
 
 function matchChatListTemplate(chat) {
-  const items = [...chat.messages, ...chat.pending];
+  const items = [...chat.messages, ...chat.pending].slice(-60); // a fixed window: older lines scroll away instead of the card growing
   if (items.length) return items.map(matchChatItemTemplate).join('');
   if (chat.status === 'error') return `<p class="match-chat-empty" role="status">${t('Chat is unavailable right now.')} <button type="button" class="match-chat-failed" data-match-chat-reload>${t('Retry')}</button></p>`;
   return `<p class="match-chat-empty" role="status">${chat.status === 'loading' ? t('Loading chat…') : t('No messages yet. Be the first to say something.')}</p>`;

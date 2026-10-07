@@ -417,7 +417,7 @@ img, svg { display:block; max-width:100%; }
 .match-chat-activity .featured-avatar { width:32px; height:32px; }
 .match-chat-activity .featured-activity-item b { font-size:12px; }
 .match-chat-activity .featured-activity-item small { display:-webkit-box; overflow:hidden; font-size:12px; white-space:normal; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-.match-chat-scroll { height:clamp(240px,40vh,380px); overflow-y:auto; display:grid; align-content:start; gap:11px; padding:7px 16px 4px; scrollbar-width:thin; overscroll-behavior:contain; }
+.match-chat-scroll { height:300px; max-height:300px; flex:none; contain:size layout; overflow-y:auto; display:grid; align-content:start; gap:11px; padding:7px 16px 4px; scrollbar-width:thin; overscroll-behavior:contain; }
 .match-chat-scroll .featured-activity-item small { display:block; overflow:visible; white-space:normal; overflow-wrap:anywhere; -webkit-line-clamp:unset; }
 .featured-avatar[class*="avatar-gradient-"] { background:var(--avatar-gradient); }
 .match-chat-item.is-sending { opacity:.6; }

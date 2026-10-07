@@ -167,7 +167,7 @@ export async function settleBet({ betId, result, reason }) {
 
 // Match chat: reads are public and only return messages newer than the cursor; posting needs the user's session.
 export async function getMatchChat(eventId, after = 0, lang = '') {
-  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat?after=${Number(after) || 0}${lang ? `&lang=${lang}` : ''}`);
+  const payload = await request(`/api/events/${encodeURIComponent(eventId)}/chat?after=${Number(after) || 0}&limit=${after ? 50 : 60}${lang ? `&lang=${lang}` : ''}`);
   if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid chat response.');
   return payload;
 }

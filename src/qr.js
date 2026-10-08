@@ -2,7 +2,8 @@
 import qrcode from 'qrcode-generator';
 
 // Returns the inner SVG markup (modules as rounded squares) for `text`, in a `size` x `size` module grid plus a quiet zone.
-// Light rounded dots; the page paints them on a dark tile (set by CSS `fill`). A small gap in the middle is left for the logo dot.
+// Dark rounded modules that nearly touch, on a white tile (the combination phone cameras read most reliably; light-on-dark or
+// widely spaced dots failed a standard decoder). A small gap in the middle is left for the logo dot.
 export function qrSvgInner(text) {
   const qr = qrcode(0, 'H'); // highest error correction so the centre dot never breaks scanning
   qr.addData(text);
@@ -17,7 +18,7 @@ export function qrSvgInner(text) {
     for (let column = 0; column < count; column += 1) {
       if (!qr.isDark(row, column)) continue;
       if (Math.hypot(row + 0.5 - centre, column + 0.5 - centre) < hole) continue;
-      cells.push(`<rect x="${column + quiet + 0.08}" y="${row + quiet + 0.08}" width=".84" height=".84" rx=".26"/>`);
+      cells.push(`<rect x="${column + quiet + 0.02}" y="${row + quiet + 0.02}" width=".96" height=".96" rx=".28"/>`);
     }
   }
   return { total, centre: centre + quiet, hole, markup: cells.join('') };

@@ -3146,8 +3146,6 @@ body:has(.squad-chat-tab) .site-footer { display:none; }
 .squad-view-content .gcm-time { margin:3px 8px 0; color:var(--text-tertiary); font-size:10px; }
 .squad-view-content .chat-reactions { display:flex; gap:4px; margin-top:3px; }
 .squad-view-content .chat-reactions button { padding:2px 8px; border:0; border-radius:999px; background:var(--surface-raised,#2a2e39); color:var(--text-secondary); font-size:11px; cursor:pointer; }
-.squad-view-content .chat-reactions button.is-zero { display:none; }
-.squad-view-content .group-chat-message:hover .chat-reactions button.is-zero,.squad-view-content .group-chat-message:focus-within .chat-reactions button.is-zero { display:inline-flex; opacity:.75; }
 .position-share-sheet form { display:grid; gap:10px; margin-top:14px; }
 .position-share-sheet textarea,.position-share-sheet select { width:100%; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--surface-soft); color:var(--text-primary); font:inherit; font-size:14px; }
 .position-share-sheet label { display:grid; gap:6px; color:var(--text-secondary); font-size:12px; }
@@ -3178,11 +3176,38 @@ body:has(.squad-chat-tab) .site-footer { display:none; }
 .squad-positions-hint { margin:0; color:var(--text-tertiary); font-size:13px; }
 .squad-position-share { display:inline-flex; align-items:center; gap:6px; }
 .squad-position-share svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-.chat-attachment { flex:none; margin-top:10px; }
-.chat-attachment-card { display:flex; align-items:center; gap:10px; width:fit-content; max-width:100%; padding:8px 10px 8px 8px; border:1px solid var(--border-subtle); border-radius:14px; background:var(--surface-soft); }
-.chat-attachment-card .squad-position-logos .team-badge { width:30px; height:30px; }
-.chat-attachment-text { display:grid; min-width:0; }
-.chat-attachment-text strong { overflow:hidden; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
-.chat-attachment-text small { overflow:hidden; color:var(--text-tertiary); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-.chat-attachment-card button { width:26px; height:26px; flex:none; border:0; border-radius:50%; background:var(--surface-raised,#2a2e39); color:var(--text-secondary); font-size:16px; cursor:pointer; }
 .group-chat-form.has-attachment { margin-top:8px; }
+
+/* Chat as a messaging screen: one fixed-height column, only the message list scrolls. */
+.squad-workspace-panel.squad-chat-tab { display:flex; flex-direction:column; height:calc(100dvh - var(--header-height) - 80px); min-height:460px; overflow:hidden; }
+.squad-chat-tab>* { flex:none; }
+.squad-chat-tab .squad-view-tabs { margin-bottom:12px; }
+.squad-chat-tab>.squad-view-content { flex:1 1 auto; min-height:0; width:100%; max-width:860px; margin:0 auto; padding-top:0; border-top:0; display:flex; flex-direction:column; }
+.squad-chat-tab .group-chat { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; margin:0; padding:0; }
+.squad-chat-tab .group-chat-messages { flex:1; min-height:0; max-height:none; height:auto; display:flex; flex-direction:column; justify-content:flex-start; gap:0; padding:8px 8px 8px 0; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none; }
+.squad-chat-tab .group-chat-messages>:first-child { margin-top:auto; }
+.squad-chat-tab .group-chat-form { flex:none; margin-top:8px; padding-top:10px; border-top:0; }
+.squad-chat-tab .group-chat-form input { height:46px; padding:0 18px; font-size:14px; }
+.squad-chat-tab .group-chat-form button { height:46px; }
+.chat-jump { position:absolute; right:14px; bottom:76px; z-index:3; width:38px; height:38px; display:grid; place-items:center; border:1px solid var(--border-subtle); border-radius:50%; background:var(--surface-menu,#242831); color:var(--text-primary); box-shadow:0 6px 18px rgba(0,0,0,.35); cursor:pointer; }
+.chat-jump[hidden] { display:none; }
+.chat-jump svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+
+/* Reaction bar floats over the bubble corner on hover, so nothing moves while the pointer does. */
+.squad-view-content .group-chat-message>div.gcm-body { position:relative; }
+.chat-react-pop { position:absolute; top:-14px; right:6px; z-index:2; display:flex; gap:2px; padding:3px 5px; border:1px solid var(--border-subtle); border-radius:999px; background:var(--surface-menu,#242831); box-shadow:0 4px 12px rgba(0,0,0,.35); opacity:0; pointer-events:none; transition:opacity .12s ease; }
+.squad-view-content .group-chat-message.mine .chat-react-pop { right:auto; left:6px; }
+.squad-view-content .group-chat-message:hover .chat-react-pop,.squad-view-content .group-chat-message:focus-within .chat-react-pop { opacity:1; pointer-events:auto; }
+.chat-react-pop button { width:26px; height:26px; border:0; border-radius:50%; background:transparent; font-size:14px; cursor:pointer; }
+.chat-react-pop button:hover { background:var(--surface-raised,#2a2e39); }
+
+/* Position cards: stake, what it could win, and the exit value. */
+.squad-position-values { grid-template-columns:1fr 1fr; gap:18px; }
+.squad-position-win strong { font-size:20px; letter-spacing:-.03em; }
+.squad-position-card-chat .squad-position-values { gap:12px; }
+
+/* The attachment above the message box is the full card. */
+.chat-attachment { position:relative; flex:none; max-width:460px; margin-top:10px; }
+.chat-attachment .squad-position-card { padding:16px 18px; }
+.chat-attachment-remove { position:absolute; top:8px; right:8px; z-index:1; width:28px; height:28px; border:0; border-radius:50%; background:rgba(0,0,0,.45); color:#fff; font-size:17px; cursor:pointer; }
+@media (max-width:860px) { .squad-workspace-panel.squad-chat-tab { height:calc(100dvh - var(--header-height) - 60px); } }

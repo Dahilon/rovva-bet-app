@@ -3632,7 +3632,7 @@ function groupDetailTemplate(groupId) {
     </section></div><button type="button" class="squad-dock-mini" data-squad-dock-top aria-label="Show the squad invite code">${squadQrTemplate(group)}<strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.code)}</small></button>
     <div class="squad-share-actions"><button type="button" data-squad-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2-2v-6"/></svg></span><b>Share to</b></button><button type="button" data-squad-copy-link="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></span><b>Copy link</b></button><button type="button" data-open-squad-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div></div>
     ${state.groupShareOpen === group.id ? groupShareTemplate(group) : ''}
-    <section class="squad-view-content">${groupChatTemplate(group, messages)}</section>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
+    <section class="squad-view-content">${groupChatTemplate(group, messages)}</section><div class="squad-dock-spacer" data-squad-dock-spacer aria-hidden="true"></div>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
     ${squadFriendsTemplate(group)}
   `, 'group-detail-page');
 }
@@ -3905,13 +3905,25 @@ function setupSquadDock() {
   const dock = document.querySelector('[data-squad-dock]');
   const card = dock?.querySelector('.squad-invite-card');
   if (!dock || !card) return;
+  const spacer = document.querySelector('[data-squad-dock-spacer]');
   let fullHeight = card.offsetHeight;
+  let baseHeight = dock.offsetHeight;
+  // Folding the card shortens the page; the spacer at the end of the page gives that height back, so the amount you can scroll never
+  // changes while you scroll (otherwise the page shrinks under the pointer, the scroll position is clamped, the card unfolds, and you get stuck).
   const update = () => {
     const progress = Math.min(1, Math.max(0, window.scrollY / Math.max(120, fullHeight * 0.85)));
     dock.style.setProperty('--p', progress.toFixed(3));
     dock.toggleAttribute('data-collapsed', progress > 0.95);
+    if (spacer) spacer.style.height = `${Math.max(0, Math.round(baseHeight - dock.offsetHeight))}px`;
   };
-  const measure = () => { fullHeight = card.offsetHeight || fullHeight; dock.style.setProperty('--full-h', `${fullHeight}px`); update(); };
+  const measure = () => {
+    dock.style.setProperty('--p', '0');
+    if (spacer) spacer.style.height = '0px';
+    fullHeight = card.offsetHeight || fullHeight;
+    dock.style.setProperty('--full-h', `${fullHeight}px`);
+    baseHeight = dock.offsetHeight;
+    update();
+  };
   let frame = 0;
   const onScroll = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
   window.addEventListener('scroll', onScroll, { passive: true });

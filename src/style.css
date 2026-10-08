@@ -3120,6 +3120,38 @@ body:has(.squad-chat-tab) .site-footer { display:none; }
 .squad-dock.is-folded .squad-share-actions button { min-height:40px; }
 @media (prefers-reduced-motion: reduce) { .squad-dock-full,.squad-dock-mini,.squad-dock .squad-share-actions button { transition:none; } }
 
+/* Squad messages: bubbles in clusters, your own on the right without a name, the time under the last bubble. */
+.group-chat-day { display:none; }
+.squad-view-content .group-chat-day { display:block; margin:16px auto 6px; color:var(--text-tertiary); font-size:11px; font-weight:650; text-align:center; }
+.squad-view-content .group-chat-message { display:flex; align-items:flex-end; gap:8px; margin-top:2px; }
+.squad-view-content .group-chat-message.is-first { margin-top:10px; }
+.squad-view-content .group-chat-message .avatar-sm { flex:none; width:28px; height:28px; font-size:12px; }
+.squad-view-content .group-chat-message .avatar-sm.is-ghost { visibility:hidden; }
+.squad-view-content .group-chat-message>div.gcm-body { display:flex; flex-direction:column; align-items:flex-start; max-width:min(74%,520px); padding:0; border:0; background:transparent; overflow:visible; }
+.squad-view-content .gcm-name { margin:0 0 3px 12px; font-size:11px; font-weight:650; }
+.squad-view-content .gcm-name a { color:var(--text-tertiary); text-decoration:none; }
+.squad-view-content .gcm-bubble { padding:9px 14px; border-radius:20px; background:var(--surface-raised,#2a2e39); }
+.squad-view-content .gcm-bubble p { margin:0; color:var(--text-primary); font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
+.squad-view-content .group-chat-message:not(.is-first):not(.mine) .gcm-bubble { border-top-left-radius:6px; }
+.squad-view-content .group-chat-message:not(.is-last):not(.mine) .gcm-bubble { border-bottom-left-radius:6px; }
+.squad-view-content .group-chat-message.mine { flex-direction:row-reverse; }
+.squad-view-content .group-chat-message.mine .avatar-sm { display:none; }
+.squad-view-content .group-chat-message.mine>div.gcm-body { align-items:flex-end; }
+.squad-view-content .group-chat-message.mine .gcm-bubble { background:linear-gradient(135deg,#7538f5,#3b6cf0); }
+.squad-view-content .group-chat-message.mine:not(.is-first) .gcm-bubble { border-top-right-radius:6px; }
+.squad-view-content .group-chat-message.mine:not(.is-last) .gcm-bubble { border-bottom-right-radius:6px; }
+.squad-view-content .gcm-bubble.has-card { padding:0; border-radius:0; background:none; }
+.squad-view-content .gcm-bubble .gcm-caption { width:fit-content; max-width:100%; margin:0 0 4px; padding:9px 14px; border-radius:20px; background:var(--surface-raised,#2a2e39); }
+.squad-view-content .group-chat-message.mine .gcm-bubble .gcm-caption { background:linear-gradient(135deg,#7538f5,#3b6cf0); margin-left:auto; }
+.squad-view-content .gcm-time { margin:3px 8px 0; color:var(--text-tertiary); font-size:10px; }
+.squad-view-content .chat-reactions { display:flex; gap:4px; margin-top:3px; }
+.squad-view-content .chat-reactions button { padding:2px 8px; border:0; border-radius:999px; background:var(--surface-raised,#2a2e39); color:var(--text-secondary); font-size:11px; cursor:pointer; }
+.squad-view-content .chat-reactions button.is-zero { display:none; }
+.squad-view-content .group-chat-message:hover .chat-reactions button.is-zero,.squad-view-content .group-chat-message:focus-within .chat-reactions button.is-zero { display:inline-flex; opacity:.75; }
+.position-share-sheet form { display:grid; gap:10px; margin-top:14px; }
+.position-share-sheet textarea,.position-share-sheet select { width:100%; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--surface-soft); color:var(--text-primary); font:inherit; font-size:14px; }
+.position-share-sheet label { display:grid; gap:6px; color:var(--text-secondary); font-size:12px; }
+
 /* Shared positions: odds they got in at first, today's price smaller, and a button that opens the match with their stake in the slip. */
 .squad-position-card>p b { color:#fff; }
 .squad-position-now { color:rgba(236,255,244,.62); font-size:12px; font-weight:650; }

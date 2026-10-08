@@ -210,6 +210,7 @@ const state = {
   betException: null,
   betExceptionReturnPath: null,
   shareComposer: null,
+  positionShareDraft: null,
   betTab: 'open',
   expandedBetId: null,
   betHistoryFilter: 'all',
@@ -3049,12 +3050,45 @@ function shareComposerTemplate() {
   return `<div class="share-composer-overlay" data-share-composer-overlay><section class="share-composer-modal" role="dialog" aria-modal="true" aria-labelledby="share-composer-title"><header><div><span>SHARE</span><h2 id="share-composer-title">Share this ${event.status === 'live' ? 'live ' : ''}match</h2><p>Send the match context to a group conversation.</p></div><button type="button" data-share-composer-close aria-label="Close share composer">×</button></header><form data-share-form><div class="share-match-preview"><div class="share-match-preview-head"><span>${event.status === 'live' ? '<i></i> Live' : escapeHtml(event.league)}</span><small>${escapeHtml(event.startsAt)}</small></div><strong>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</strong><div class="share-outcome-picker">${['home', 'draw', 'away'].map((key) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : 'Draw'; const active = key === outcome; return `<button type="button" class="${active ? 'active' : ''}" data-share-outcome="${key}">${escapeHtml(label)} <b>${Number(event.odds?.[key] || 0).toFixed(2)}x</b></button>`; }).join('')}</div><small class="share-current-odds">Current odds · ${Number(currentOdds).toFixed(2)}x${bet && Number(sharedOdds) !== Number(currentOdds) ? ` · Shared at ${Number(sharedOdds).toFixed(2)}x` : ''}</small>${settlement ? `<small class="share-settlement-state">${escapeHtml(settlement.status === 'void' ? 'Market voided' : `Final · ${settlement.label}`)}</small>` : ''}</div><input type="hidden" name="eventId" value="${escapeHtml(event.id)}" /><input type="hidden" name="outcome" data-share-outcome-value value="${escapeHtml(outcome)}" /><label>Message<textarea name="message" maxlength="240" placeholder="Add context for your group…"></textarea></label><label>Confidence<select name="confidence"><option>Medium confidence</option><option>High confidence</option><option>Low confidence</option></select></label><label>Send to<select name="groupId" ${groups.length ? '' : 'disabled'}>${groups.length ? groups.map((group) => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('') : '<option>No joined groups</option>'}</select></label><div class="share-options"><label><input type="checkbox" name="showStake" /> Show stake</label><span>${bet ? `Bet status · ${escapeHtml(betStatusLabel(bet.status))}` : 'Stake stays hidden by default'}</span></div>${bet ? `<input type="hidden" name="betId" value="${escapeHtml(bet.id)}" /><input type="hidden" name="stake" value="${escapeHtml(bet.stake)}" />` : ''}<button type="submit" class="social-primary-button" ${groups.length ? '' : 'disabled'}>Share</button></form></section></div>`;
 }
 
+// Share a position to a squad with an optional message (like attaching a note in a messaging app).
+function positionShareSheetTemplate() {
+  const draft = state.positionShareDraft;
+  if (!draft) return '';
+  const groups = state.groups.filter((group) => group.joined);
+  const group = groupById(draft.groupId) || groups[0];
+  const position = group ? squadPositionsFor(group).find((item) => item.sourceId === draft.sourceId || item.id === draft.sourceId) : null;
+  if (!group || !position) return '';
+  return `<div class="share-composer-overlay" data-position-share-overlay><section class="share-position-modal position-share-sheet" role="dialog" aria-modal="true" aria-labelledby="position-share-title"><header><h2 id="position-share-title">Share to squad</h2><button type="button" data-position-share-close aria-label="Close">×</button></header>${squadPositionCardTemplate(position, { chat: true })}<form data-position-share-form data-source-id="${escapeHtml(draft.sourceId)}"><label>Send to<select name="groupId" data-position-share-group>${groups.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === group.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select></label><textarea name="message" rows="2" maxlength="240" placeholder="Add a message (optional)…" aria-label="Message to send with the position" autofocus></textarea><button type="submit" class="social-primary-button">Send to ${escapeHtml(group.name)}</button></form></section></div>`;
+}
+
+function sendPositionToSquad(group, position, text) {
+  const outcome = position.selection?.outcome;
+  const fallback = `${outcome === 'home' ? position.selection?.home : outcome === 'away' ? position.selection?.away : 'This position'} shared with the squad.`;
+  const sharedMessage = {
+    id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
+    groupId: group.id,
+    user: state.user?.name || position.user,
+    message: text || fallback,
+    kind: 'position',
+    pick: { selection: { ...position.selection }, stake: position.stake, oddsAtShare: position.selection?.odds, currentOdds: position.selection?.odds, status: position.status, position: { ...position } },
+    reactions: { fire: 0, agree: 0 },
+    createdAt: new Date().toISOString(),
+  };
+  if (group.backendId) {
+    group.backendChat = [...(group.backendChat || []), sharedMessage];
+    shareSquadPosition(group.backendId, position.sourceId, sharedMessage.message).catch((error) => showToast(error.message || 'Could not share position.'));
+  } else state.groupChat = [...state.groupChat, sharedMessage];
+  state.positionShareDraft = null;
+  state.chatReadAt[group.id] = new Date().toISOString();
+  persistGroups();
+}
+
 function sharePositionTemplate(event, bet) {
   const selectionLabel = bet.selectionLabel || outcomeLabel(bet.outcome);
   const positionUrl = `${window.location.origin}/event/${encodeURIComponent(event.id)}?position=${encodeURIComponent(bet.id)}`;
   const title = `My position: ${event.home} vs ${event.away}`;
   const toWin = Number(bet.potentialReturn ?? bet.stake * Number(bet.odds || 0));
-  return `<div class="share-composer-overlay" data-share-composer-overlay><section class="share-position-modal" role="dialog" aria-modal="true" aria-labelledby="share-position-title"><header><h2 id="share-position-title">Share position</h2><button type="button" data-share-composer-close aria-label="Close share position">×</button></header><div class="share-position-card"><strong class="share-position-status">✓ You bought</strong><div class="share-position-market">${participantBadge(event, bet.outcome)}${escapeHtml(event.home)} vs ${escapeHtml(event.away)}</div><strong class="share-position-outcome">${escapeHtml(selectionLabel)}</strong><div class="share-position-brand"><span>R</span><b>Rovva</b></div><div class="share-position-row"><span>Cost</span><strong>${currency(bet.stake)}</strong></div><div class="share-position-row"><span>Odds</span><strong>${Number(bet.odds || 0).toFixed(2)}x</strong></div><div class="share-position-row share-position-row-total"><span>To win <small>ⓘ</small></span><strong>${currency(toWin)}</strong></div></div><div class="share-position-actions"><button type="button" data-copy-position-link="${escapeHtml(positionUrl)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15M14 11a5 5 0 0 0-7.07 0l-2 2A5 5 0 0 0 12 20.07l1.15-1.15"/></svg><span>Copy link</span></button><button type="button" class="primary" data-share-position-native data-share-position-title="${escapeHtml(title)}" data-share-position-url="${escapeHtml(positionUrl)}"><span aria-hidden="true">𝕏</span><span>Share</span></button></div></section></div>`;
+  return `<div class="share-composer-overlay" data-share-composer-overlay><section class="share-position-modal" role="dialog" aria-modal="true" aria-labelledby="share-position-title"><header><h2 id="share-position-title">Share position</h2><button type="button" data-share-composer-close aria-label="Close share position">×</button></header><div class="share-position-card"><strong class="share-position-status">✓ You bought</strong><div class="share-position-market">${participantBadge(event, bet.outcome)}${escapeHtml(event.home)} vs ${escapeHtml(event.away)}</div><strong class="share-position-outcome">${escapeHtml(selectionLabel)}</strong><div class="share-position-brand"><span>R</span><b>Rovva</b></div><div class="share-position-row"><span>Cost</span><strong>${currency(bet.stake)}</strong></div><div class="share-position-row"><span>Odds</span><strong>${Number(bet.odds || 0).toFixed(2)}x</strong></div><div class="share-position-row share-position-row-total"><span>To win <small>ⓘ</small></span><strong>${currency(toWin)}</strong></div></div><div class="share-position-actions"><button type="button" data-copy-position-link="${escapeHtml(positionUrl)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15M14 11a5 5 0 0 0-7.07 0l-2 2A5 5 0 0 0 12 20.07l1.15-1.15"/></svg><span>Copy link</span></button>${state.groups.some((group) => group.joined) ? `<button type="button" data-share-position-squad="${escapeHtml(bet.id)}"><span>Squad</span></button>` : ''}<button type="button" class="primary" data-share-position-native data-share-position-title="${escapeHtml(title)}" data-share-position-url="${escapeHtml(positionUrl)}"><span aria-hidden="true">𝕏</span><span>Share</span></button></div></section></div>`;
 }
 
 function groupInviteOverlayTemplate() {
@@ -3211,7 +3245,22 @@ function groupPostTemplate(post) {
 }
 
 function groupChatMessagesTemplate(group, messages) {
-  return messages.length ? messages.map((message) => {
+  const timeOf = (value) => new Date(value).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+  const dayLabel = (value) => {
+    const days = Math.round((new Date(new Date().toDateString()) - new Date(new Date(value).toDateString())) / 86_400_000);
+    return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+  // Messages from the same person within five minutes of each other form one cluster: name on the first, avatar and time on the last.
+  const joined = (a, b) => Boolean(a && b) && a.user === b.user && sameDay(a.createdAt, b.createdAt) && Math.abs(new Date(b.createdAt) - new Date(a.createdAt)) < 5 * 60_000;
+  return messages.length ? messages.map((message, index) => {
+        const previous = messages[index - 1];
+        const following = messages[index + 1];
+        const first = !joined(previous, message);
+        const last = !joined(message, following);
+        const mine = message.user === (state.user?.name || 'You') || message.user === 'You';
+        const separator = !previous || !sameDay(previous.createdAt, message.createdAt) || new Date(message.createdAt) - new Date(previous.createdAt) > 60 * 60_000
+          ? `<div class="group-chat-day" role="separator">${escapeHtml(dayLabel(message.createdAt))} · ${escapeHtml(timeOf(message.createdAt))}</div>` : '';
         const reactions = message.reactions || { fire: 0, agree: 0 };
         const author = `<a class="chat-author" href="/social/member/${encodeURIComponent(group.id)}/${encodeURIComponent(message.user)}" data-link>${escapeHtml(message.user)}</a>`;
         const content = message.kind === 'position' && message.pick?.position
@@ -3219,7 +3268,11 @@ function groupChatMessagesTemplate(group, messages) {
           : message.kind === 'pick'
           ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · Got in at <b>${(originalOdds || latestOdds).toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>now ${latestOdds.toFixed(2)}x ${latestOdds > originalOdds ? '▲' : '▼'}</em>` : ''}</span>${message.pick?.stake ? `<small class="shared-stake">Staked · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : `Bet on this${message.pick?.stake ? ` · ${currency(message.pick.stake)}` : ''}`}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
-        return `<article class="group-chat-message ${message.user === (state.user?.name || 'You') ? 'mine' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)}">${escapeHtml(message.user.charAt(0))}</span><div><header><strong>${author}</strong><small>${escapeHtml(formatTimestamp(message.createdAt))}</small></header>${content}${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">${t('Not sent · Tap to retry')}</button>` : ''}<footer class="chat-reactions"><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="fire">🔥 ${reactions.fire || 0}</button><button type="button" data-react-chat="${escapeHtml(message.id)}" data-reaction="agree">Agree ${reactions.agree || 0}</button></footer></div></article>`;
+        const react = (key, icon) => `<button type="button" class="${reactions[key] ? 'has-count' : 'is-zero'}" data-react-chat="${escapeHtml(message.id)}" data-reaction="${key}" aria-label="${key === 'fire' ? 'Fire' : 'Agree'}">${icon}${reactions[key] ? ` ${reactions[key]}` : ''}</button>`;
+        const isCard = message.kind === 'position' || message.kind === 'pick';
+        // A position shared with a note of its own shows the note above the card; the automatic line is not repeated.
+        const note = message.kind === 'position' && message.message && !/shared with the squad\.?$|^Shared a position/i.test(message.message) ? `<p class="gcm-caption">${escapeHtml(message.message)}</p>` : '';
+        return `${separator}<article class="group-chat-message ${mine ? 'mine' : ''} ${first ? 'is-first' : ''} ${last ? 'is-last' : ''} ${message.status === 'sending' ? 'is-sending' : ''}" data-chat-message-id="${escapeHtml(message.id)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, message.user)} ${last && !mine ? '' : 'is-ghost'}" aria-hidden="true">${last && !mine ? escapeHtml(message.user.charAt(0)) : ''}</span><div class="gcm-body">${!mine && first ? `<strong class="gcm-name">${author}</strong>` : ''}<div class="gcm-bubble ${isCard ? 'has-card' : ''}">${note}${content}</div>${message.status === 'failed' ? `<button type="button" class="match-chat-failed" data-group-chat-retry="${escapeHtml(message.id)}">${t('Not sent · Tap to retry')}</button>` : ''}<footer class="chat-reactions">${react('fire', '🔥')}${react('agree', '👍')}</footer>${last ? `<small class="gcm-time">${escapeHtml(timeOf(message.createdAt))}</small>` : ''}</div></article>`;
   }).join('') : '';
 }
 
@@ -4039,7 +4092,7 @@ function render(preserveScroll = true) {
     page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
-  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
+  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${positionShareSheetTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   app.querySelectorAll('.prediction-market-group').forEach(group => {
     if (openMarketGroupIds.has(group.dataset.marketGroupId)) group.open = true;
   ensureEventDetail();
@@ -5293,31 +5346,25 @@ app.addEventListener('click', async (event) => {
     navigate(`/event/${encodeURIComponent(openSquadPosition.dataset.openSquadPosition)}`);
     return;
   }
-  const shareSquadPosition = event.target.closest('[data-share-squad-position]');
-  if (shareSquadPosition) {
+  const shareSquadPositionButton = event.target.closest('[data-share-squad-position]');
+  if (shareSquadPositionButton) {
     const group = groupById(currentPath().match(/^\/social\/group\/([^/]+)/)?.[1]);
-    const position = group ? squadPositionsFor(group).find((item) => item.id === shareSquadPosition.dataset.shareSquadPosition) : null;
+    const position = group ? squadPositionsFor(group).find((item) => item.id === shareSquadPositionButton.dataset.shareSquadPosition) : null;
     if (!group || !position) return;
-    const sharedMessage = {
-      id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
-      groupId: group.id,
-      user: position.user,
-      message: `${position.selection?.outcome === 'home' ? position.selection?.home : position.selection?.outcome === 'away' ? position.selection?.away : 'This position'} shared with the squad.`,
-      kind: 'position',
-      pick: { selection: { ...position.selection }, stake: position.stake, oddsAtShare: position.selection?.odds, currentOdds: position.selection?.odds, status: position.status, position: { ...position } },
-      reactions: { fire: 0, agree: 0 },
-      createdAt: new Date().toISOString(),
-    };
-    if (group.backendId) {
-      group.backendChat = [...(group.backendChat || []), sharedMessage];
-      shareSquadPosition(group.backendId, position.sourceId, sharedMessage.message).catch((error) => showToast(error.message || 'Could not share position.'));
-    } else state.groupChat = [...state.groupChat, sharedMessage];
-    state.groupPanelTab = 'chat';
-    state.chatReadAt[group.id] = new Date().toISOString();
-    persistGroups();
-    showToast('Position shared to chat.');
+    state.positionShareDraft = { groupId: group.id, sourceId: position.sourceId || position.id };
+    render();
     return;
   }
+  const sharePositionToSquad = event.target.closest('[data-share-position-squad]');
+  if (sharePositionToSquad) {
+    const group = state.groups.find((item) => item.joined);
+    if (!group) return;
+    state.shareComposer = null;
+    state.positionShareDraft = { groupId: group.id, sourceId: sharePositionToSquad.dataset.sharePositionSquad };
+    render();
+    return;
+  }
+  if (event.target.closest('[data-position-share-close]') || event.target.matches('[data-position-share-overlay]')) { state.positionShareDraft = null; render(); return; }
   const groupPanelTab = event.target.closest('[data-group-panel-tab]');
   if (groupPanelTab) {
     state.groupPanelTab = groupPanelTab.dataset.groupPanelTab;
@@ -5478,7 +5525,29 @@ app.addEventListener('input', (event) => {
   }
 });
 
+app.addEventListener('change', (event) => {
+  if (event.target.matches('[data-position-share-group]') && state.positionShareDraft) {
+    state.positionShareDraft = { ...state.positionShareDraft, groupId: event.target.value };
+    const draftText = document.querySelector('[data-position-share-form] textarea')?.value || '';
+    render();
+    const box = document.querySelector('[data-position-share-form] textarea');
+    if (box) box.value = draftText;
+  }
+});
+
 app.addEventListener('submit', (event) => {
+  if (event.target.matches('[data-position-share-form]')) {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const group = groupById(data.get('groupId')?.toString());
+    const sourceId = event.target.dataset.sourceId;
+    const position = group ? squadPositionsFor(group).find((item) => item.sourceId === sourceId || item.id === sourceId) : null;
+    if (!group || !position) { showToast('Could not share that position.'); return; }
+    sendPositionToSquad(group, position, data.get('message')?.toString().trim() || '');
+    showToast(`Shared to ${group.name}.`);
+    if (!currentPath().startsWith(`/social/group/${group.id}`)) navigate(`/social/group/${group.id}`); else { state.groupPanelTab = 'chat'; render(); }
+    return;
+  }
   if (event.target.matches('[data-match-chat-form]')) {
     event.preventDefault();
     if (!state.user) {
@@ -5745,6 +5814,7 @@ document.addEventListener('keydown', (event) => {
       }
     }
   }
+  if (event.key === 'Escape' && state.positionShareDraft) { state.positionShareDraft = null; render(); return; }
   if (event.key === 'Escape' && state.transactionDetailId) { state.transactionDetailId = null; render(); return; }
   if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }
   if (event.key === 'Escape' && state.paymentModalOpen) { state.paymentModalOpen = false; render(); return; }

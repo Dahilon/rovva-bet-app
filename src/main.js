@@ -3626,15 +3626,15 @@ function groupDetailTemplate(groupId) {
       <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'chat'}" class="${state.groupPanelTab === 'chat' ? 'active' : ''}" data-group-panel-tab="chat">Chat</button>
       <button type="button" role="tab" aria-selected="${state.groupPanelTab === 'positions'}" class="${state.groupPanelTab === 'positions' ? 'active' : ''}" data-group-panel-tab="positions">Positions${positionCount ? `<b class="squad-position-tab-count">${positionCount}</b>` : ''}</button>
     </nav>
-    ${state.groupPanelTab === 'chat' ? `<div class="squad-dock" data-squad-dock><div class="squad-dock-full"><section class="squad-invite-card">
+    ${state.groupPanelTab === 'chat' ? `<div class="squad-dock ${squadDockFolded(group) ? 'is-folded' : ''}" data-squad-dock data-group-id="${escapeHtml(group.id)}"><div class="squad-dock-full"><section class="squad-invite-card"><button type="button" class="squad-dock-fold" data-squad-dock-fold aria-label="Hide the invite card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
       ${squadQrTemplate(group)}
       <div class="squad-invite-copy"><strong>${escapeHtml(group.name).toUpperCase()}</strong><p>Scan to join this squad and follow the conversation.</p><small>Invite code · ${escapeHtml(group.code)}</small></div>
     </section></div><button type="button" class="squad-dock-mini" data-squad-dock-top aria-label="Show the squad invite code">${squadQrTemplate(group)}<strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.code)}</small></button>
     <div class="squad-share-actions"><button type="button" data-squad-share="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2-2v-6"/></svg></span><b>Share to</b></button><button type="button" data-squad-copy-link="${escapeHtml(group.id)}"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a4 4 0 0 0 5.7 0l2.1-2.1a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.4 10.6a4 4 0 0 0-5.7 0l-2.1 2.1a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></span><b>Copy link</b></button><button type="button" data-open-squad-friends="${escapeHtml(group.id)}"><span aria-hidden="true">${squadUserPlusIcon()}</span><b>Find friends</b></button></div></div>
     ${state.groupShareOpen === group.id ? groupShareTemplate(group) : ''}
-    <section class="squad-view-content">${groupChatTemplate(group, messages)}</section><div class="squad-dock-spacer" data-squad-dock-spacer aria-hidden="true"></div>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
+    <section class="squad-view-content">${groupChatTemplate(group, messages)}</section>` : `<section class="squad-view-content">${squadPositionsTemplate(group, posts)}</section>`}
     ${squadFriendsTemplate(group)}
-  `, 'group-detail-page');
+  `, `group-detail-page ${state.groupPanelTab === 'chat' ? 'squad-chat-tab' : ''}`);
 }
 
 function infoTemplate(type) {
@@ -3897,40 +3897,46 @@ function setupFeaturedChart() {
   svg.addEventListener('pointerleave', restore);
 }
 
-// The invite card (QR, name, share buttons) folds down to a slim bar as the page scrolls, and unfolds as you scroll back to the top.
+// The invite card (QR, name, share buttons) folds to a slim bar when you scroll down the page, and unfolds when you scroll back to the
+// top, tap the bar, or tap the card's arrow. Folding is a timed animation, not tied to the scroll position: a card whose height followed
+// the scroll position would change the page height under the pointer, clamp the scroll position, and leave you stuck.
+const squadDockState = new Map();
 let squadDockCleanup = null;
+let squadDockSetFolded = null;
+const squadDockFolded = (group) => squadDockState.get(group.id) === true;
+
 function setupSquadDock() {
   squadDockCleanup?.();
   squadDockCleanup = null;
+  squadDockSetFolded = null;
   const dock = document.querySelector('[data-squad-dock]');
   const card = dock?.querySelector('.squad-invite-card');
   if (!dock || !card) return;
-  const spacer = document.querySelector('[data-squad-dock-spacer]');
-  let fullHeight = card.offsetHeight;
-  let baseHeight = dock.offsetHeight;
-  // Folding the card shortens the page; the spacer at the end of the page gives that height back, so the amount you can scroll never
-  // changes while you scroll (otherwise the page shrinks under the pointer, the scroll position is clamped, the card unfolds, and you get stuck).
-  const update = () => {
-    const progress = Math.min(1, Math.max(0, window.scrollY / Math.max(120, fullHeight * 0.85)));
-    dock.style.setProperty('--p', progress.toFixed(3));
-    dock.toggleAttribute('data-collapsed', progress > 0.95);
-    if (spacer) spacer.style.height = `${Math.max(0, Math.round(baseHeight - dock.offsetHeight))}px`;
+  const groupId = dock.dataset.groupId;
+  dock.style.setProperty('--full-h', `${card.scrollHeight}px`);
+  let last = window.scrollY;
+  let lockUntil = performance.now() + 350;
+  const setFolded = (folded) => {
+    if (dock.classList.contains('is-folded') === folded) return;
+    dock.classList.toggle('is-folded', folded);
+    squadDockState.set(groupId, folded);
+    lockUntil = performance.now() + 450;
   };
-  const measure = () => {
-    dock.style.setProperty('--p', '0');
-    if (spacer) spacer.style.height = '0px';
-    fullHeight = card.offsetHeight || fullHeight;
-    dock.style.setProperty('--full-h', `${fullHeight}px`);
-    baseHeight = dock.offsetHeight;
-    update();
+  const onScroll = () => {
+    const top = window.scrollY;
+    if (performance.now() < lockUntil) { last = top; return; }
+    const delta = top - last;
+    last = top;
+    const folded = dock.classList.contains('is-folded');
+    if (!folded && delta > 6 && top > 40) setFolded(true);
+    else if (folded && delta < 0 && top <= 8) setFolded(false);
   };
-  let frame = 0;
-  const onScroll = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
+  // A short chat leaves nothing to scroll back through, so pulling up at the top of the page also unfolds the card.
+  const onWheel = (event) => { if (event.deltaY < 0 && window.scrollY <= 0 && dock.classList.contains('is-folded')) setFolded(false); };
   window.addEventListener('scroll', onScroll, { passive: true });
-  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-  observer?.observe(card);
-  measure();
-  squadDockCleanup = () => { window.removeEventListener('scroll', onScroll); observer?.disconnect(); cancelAnimationFrame(frame); };
+  window.addEventListener('wheel', onWheel, { passive: true });
+  squadDockSetFolded = setFolded;
+  squadDockCleanup = () => { window.removeEventListener('scroll', onScroll); window.removeEventListener('wheel', onWheel); squadDockSetFolded = null; };
 }
 
 function setupFeaturedAutoplay() {
@@ -5033,7 +5039,8 @@ app.addEventListener('click', async (event) => {
   const openSquadFriends = event.target.closest('[data-open-squad-friends]');
   if (openSquadFriends) { state.squadFriendsOpen = openSquadFriends.dataset.openSquadFriends; render(); return; }
   if (event.target.closest('[data-close-squad-friends]') || event.target.matches('[data-squad-friends-overlay]')) { state.squadFriendsOpen = null; render(); return; }
-  if (event.target.closest('[data-squad-dock-top]')) { window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); return; }
+  if (event.target.closest('[data-squad-dock-top]')) { squadDockSetFolded?.(false); return; }
+  if (event.target.closest('[data-squad-dock-fold]')) { squadDockSetFolded?.(true); return; }
   const squadShare = event.target.closest('[data-squad-share]');
   if (squadShare) {
     const group = groupById(squadShare.dataset.squadShare);

@@ -3161,3 +3161,28 @@ body:has(.squad-chat-tab) .site-footer { display:none; }
 .squad-position-exit small { font-size:10px; }
 .squad-position-bet { justify-self:start; margin-top:4px; padding:10px 16px; border:0; border-radius:999px; background:#fff; color:#06361c; font-size:13px; font-weight:800; cursor:pointer; }
 .squad-position-bet:hover { filter:brightness(.94); }
+
+/* Squad positions and chat attachment */
+.squad-view-content .group-chat-message .gcm-bubble.has-card,.squad-view-content .group-chat-message.mine .gcm-bubble.has-card { padding:0; border-radius:0; background:none; }
+.squad-view-content .gcm-bubble .gcm-caption { display:block; margin:0 0 6px; }
+.squad-view-content .group-chat-message.mine .gcm-bubble .gcm-caption { margin-left:auto; }
+.squad-position-market-name { display:flex; align-items:center; gap:8px; min-width:0; }
+.squad-position-logos { display:inline-flex; flex:none; }
+.squad-position-logos .team-badge { width:24px; height:24px; font-size:11px; }
+.squad-position-logos .team-badge+.team-badge { margin-left:-6px; }
+.squad-position-live { display:flex; align-items:center; gap:6px; color:#ff9aa6; font-size:12px; font-weight:750; }
+.squad-position-live i { width:7px; height:7px; border-radius:50%; background:#ff5b69; box-shadow:0 0 0 3px rgba(255,91,105,.2); }
+.squad-position-live.final { color:rgba(236,255,244,.7); }
+.squad-positions-subhead { display:flex; flex-direction:column; gap:2px; margin:22px 0 10px; font-size:15px; }
+.squad-positions-subhead small { color:var(--text-tertiary); font-size:11px; font-weight:500; }
+.squad-positions-hint { margin:0; color:var(--text-tertiary); font-size:13px; }
+.squad-position-share { display:inline-flex; align-items:center; gap:6px; }
+.squad-position-share svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.chat-attachment { flex:none; margin-top:10px; }
+.chat-attachment-card { display:flex; align-items:center; gap:10px; width:fit-content; max-width:100%; padding:8px 10px 8px 8px; border:1px solid var(--border-subtle); border-radius:14px; background:var(--surface-soft); }
+.chat-attachment-card .squad-position-logos .team-badge { width:30px; height:30px; }
+.chat-attachment-text { display:grid; min-width:0; }
+.chat-attachment-text strong { overflow:hidden; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.chat-attachment-text small { overflow:hidden; color:var(--text-tertiary); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
+.chat-attachment-card button { width:26px; height:26px; flex:none; border:0; border-radius:50%; background:var(--surface-raised,#2a2e39); color:var(--text-secondary); font-size:16px; cursor:pointer; }
+.group-chat-form.has-attachment { margin-top:8px; }

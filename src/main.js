@@ -210,7 +210,7 @@ const state = {
   betException: null,
   betExceptionReturnPath: null,
   shareComposer: null,
-  positionShareDraft: null,
+  chatAttachment: null,
   betTab: 'open',
   expandedBetId: null,
   betHistoryFilter: 'all',
@@ -3050,17 +3050,6 @@ function shareComposerTemplate() {
   return `<div class="share-composer-overlay" data-share-composer-overlay><section class="share-composer-modal" role="dialog" aria-modal="true" aria-labelledby="share-composer-title"><header><div><span>SHARE</span><h2 id="share-composer-title">Share this ${event.status === 'live' ? 'live ' : ''}match</h2><p>Send the match context to a group conversation.</p></div><button type="button" data-share-composer-close aria-label="Close share composer">×</button></header><form data-share-form><div class="share-match-preview"><div class="share-match-preview-head"><span>${event.status === 'live' ? '<i></i> Live' : escapeHtml(event.league)}</span><small>${escapeHtml(event.startsAt)}</small></div><strong>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</strong><div class="share-outcome-picker">${['home', 'draw', 'away'].map((key) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : 'Draw'; const active = key === outcome; return `<button type="button" class="${active ? 'active' : ''}" data-share-outcome="${key}">${escapeHtml(label)} <b>${Number(event.odds?.[key] || 0).toFixed(2)}x</b></button>`; }).join('')}</div><small class="share-current-odds">Current odds · ${Number(currentOdds).toFixed(2)}x${bet && Number(sharedOdds) !== Number(currentOdds) ? ` · Shared at ${Number(sharedOdds).toFixed(2)}x` : ''}</small>${settlement ? `<small class="share-settlement-state">${escapeHtml(settlement.status === 'void' ? 'Market voided' : `Final · ${settlement.label}`)}</small>` : ''}</div><input type="hidden" name="eventId" value="${escapeHtml(event.id)}" /><input type="hidden" name="outcome" data-share-outcome-value value="${escapeHtml(outcome)}" /><label>Message<textarea name="message" maxlength="240" placeholder="Add context for your group…"></textarea></label><label>Confidence<select name="confidence"><option>Medium confidence</option><option>High confidence</option><option>Low confidence</option></select></label><label>Send to<select name="groupId" ${groups.length ? '' : 'disabled'}>${groups.length ? groups.map((group) => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('') : '<option>No joined groups</option>'}</select></label><div class="share-options"><label><input type="checkbox" name="showStake" /> Show stake</label><span>${bet ? `Bet status · ${escapeHtml(betStatusLabel(bet.status))}` : 'Stake stays hidden by default'}</span></div>${bet ? `<input type="hidden" name="betId" value="${escapeHtml(bet.id)}" /><input type="hidden" name="stake" value="${escapeHtml(bet.stake)}" />` : ''}<button type="submit" class="social-primary-button" ${groups.length ? '' : 'disabled'}>Share</button></form></section></div>`;
 }
 
-// Share a position to a squad with an optional message (like attaching a note in a messaging app).
-function positionShareSheetTemplate() {
-  const draft = state.positionShareDraft;
-  if (!draft) return '';
-  const groups = state.groups.filter((group) => group.joined);
-  const group = groupById(draft.groupId) || groups[0];
-  const position = group ? squadPositionsFor(group).find((item) => item.sourceId === draft.sourceId || item.id === draft.sourceId) : null;
-  if (!group || !position) return '';
-  return `<div class="share-composer-overlay" data-position-share-overlay><section class="share-position-modal position-share-sheet" role="dialog" aria-modal="true" aria-labelledby="position-share-title"><header><h2 id="position-share-title">Share to squad</h2><button type="button" data-position-share-close aria-label="Close">×</button></header>${squadPositionCardTemplate(position, { chat: true })}<form data-position-share-form data-source-id="${escapeHtml(draft.sourceId)}"><label>Send to<select name="groupId" data-position-share-group>${groups.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === group.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select></label><textarea name="message" rows="2" maxlength="240" placeholder="Add a message (optional)…" aria-label="Message to send with the position" autofocus></textarea><button type="submit" class="social-primary-button">Send to ${escapeHtml(group.name)}</button></form></section></div>`;
-}
-
 function sendPositionToSquad(group, position, text) {
   const outcome = position.selection?.outcome;
   const fallback = `${outcome === 'home' ? position.selection?.home : outcome === 'away' ? position.selection?.away : 'This position'} shared with the squad.`;
@@ -3078,7 +3067,6 @@ function sendPositionToSquad(group, position, text) {
     group.backendChat = [...(group.backendChat || []), sharedMessage];
     shareSquadPosition(group.backendId, position.sourceId, sharedMessage.message).catch((error) => showToast(error.message || 'Could not share position.'));
   } else state.groupChat = [...state.groupChat, sharedMessage];
-  state.positionShareDraft = null;
   state.chatReadAt[group.id] = new Date().toISOString();
   persistGroups();
 }
@@ -3278,12 +3266,15 @@ function groupChatMessagesTemplate(group, messages) {
 
 function groupChatTemplate(group, messages) {
   const canChat = group.joined;
+  const attachment = state.chatAttachment?.groupId === group.id ? squadPositionsFor(group).find((item) => item.sourceId === state.chatAttachment.sourceId || item.id === state.chatAttachment.sourceId) : null;
+  const attachmentEvent = attachment ? eventById(attachment.selection?.eventId) : null;
   return `<section class="group-chat" data-group-chat data-group-id="${escapeHtml(group.id)}" aria-label="Group chat">
     <div class="group-chat-messages" aria-live="polite">
       ${groupChatMessagesTemplate(group, messages)}
     </div>
+    ${canChat && attachment ? `<div class="chat-attachment"><div class="chat-attachment-card"><span class="squad-position-logos">${attachmentEvent ? participantBadge(attachmentEvent, 'home') + participantBadge(attachmentEvent, 'away') : ''}</span><span class="chat-attachment-text"><strong>${escapeHtml(attachment.selection?.outcome === 'draw' ? 'Draw' : attachment.selection?.outcome === 'away' ? attachment.selection?.away : attachment.selection?.home)}</strong><small>${escapeHtml(attachmentEvent ? `${attachmentEvent.home} vs ${attachmentEvent.away}` : '')} · ${Number(attachment.selection?.odds || 0).toFixed(2)}x · ${currency(attachment.stake)}</small></span><button type="button" data-chat-attachment-remove aria-label="Remove attachment">×</button></div></div>` : ''}
     ${canChat
-      ? `<form class="group-chat-form" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="${t('Say something...')}" aria-label="Say something to the group" required /><button type="submit" aria-label="Send message">Send</button></form>`
+      ? `<form class="group-chat-form ${attachment ? 'has-attachment' : ''}" data-group-chat-form data-group-id="${escapeHtml(group.id)}"><input type="text" name="message" data-group-chat-input maxlength="240" placeholder="${attachment ? 'Add a message…' : t('Say something...')}" aria-label="Say something to the group" ${attachment ? '' : 'required'} /><button type="submit" aria-label="Send message">Send</button></form>`
       : '<p class="group-chat-locked">Join this group to join the conversation.</p>'}
   </section>`;
 }
@@ -3641,13 +3632,18 @@ function squadPositionCardTemplate(position, { chat = false } = {}) {
   const oddsMove = !settled && liveOdds && odds ? (liveOdds > odds ? 'up' : liveOdds < odds ? 'down' : '') : '';
   const nowLine = !settled && liveOdds ? `<small class="squad-position-now ${oddsMove}">Now ${liveOdds.toFixed(2)}x${oddsMove === 'up' ? ' ▲' : oddsMove === 'down' ? ' ▼' : ''}</small>` : '';
   const isMine = position.userId === state.user?.id || position.user === 'You' || (state.user?.name && position.user === state.user.name);
-  const canBet = !settled && !isMine && Boolean(selection.eventId) && Boolean(event) && ['scheduled', 'live'].includes(event.status) && event.marketAvailable !== false;
+  const isLive = event?.status === 'live' || Boolean(event?.replayMinute);
+  const isFinal = ['final', 'settled'].includes(event?.status);
+  const period = event?.replayMinute || String(event?.startsAt || 'Live').replace(/^Live\s*[·-]?\s*/i, '').trim() || 'Live';
+  const matchLine = isLive ? `<small class="squad-position-live"><i></i>Live${event.score ? ` · ${escapeHtml(event.score)}` : ''} · ${escapeHtml(period)}</small>` : isFinal ? `<small class="squad-position-live final">Full time${event.score ? ` · ${escapeHtml(event.score)}` : ''}</small>` : '';
+  const alreadyShared = isMine && groupChatFor(position.groupId).some((message) => message.kind === 'position' && (message.pick?.position?.sourceId === position.sourceId));
+  const canBet = !settled && Boolean(selection.eventId) && Boolean(event) && ['scheduled', 'live'].includes(event.status) && event.marketAvailable !== false;
   // Opens the match with the same side and the same stake in the bet slip, at today's price. Nothing is placed until the person confirms.
-  const betButton = canBet ? `<button type="button" class="squad-position-bet" data-bet-on-position="${escapeHtml(selection.eventId)}" data-outcome="${escapeHtml(selection.outcome)}" data-stake="${stake}">Bet on this · ${currency(stake)}</button>` : '';
-  const body = `<div class="squad-position-market"><span>${escapeHtml(market)}</span><b class="squad-position-status ${resultTone}">${statusLabel}</b></div><strong class="squad-position-direction">${escapeHtml(direction)}</strong><p>Got in at <b>${odds.toFixed(2)}x</b> · To win ${currency(payout)}</p>${nowLine}<div class="squad-position-values"><div><small>Staked</small><strong>${currency(stake)}</strong></div><div class="squad-position-exit"><small>${settled ? (position.status === 'won' ? 'Payout' : 'Result') : 'Exit now'}</small><strong class="${resultTone}">${currency(settled && position.status === 'lost' ? 0 : settled ? payout : current)}</strong></div></div>`;
+  const betButton = canBet ? `<button type="button" class="squad-position-bet" data-bet-on-position="${escapeHtml(selection.eventId)}" data-outcome="${escapeHtml(selection.outcome)}" data-stake="${stake}">${isMine ? 'Bet more' : 'Bet on this'} · ${currency(stake)}</button>` : '';
+  const body = `<div class="squad-position-market"><span class="squad-position-market-name">${event ? `<span class="squad-position-logos">${participantBadge(event, 'home')}${participantBadge(event, 'away')}</span>` : ''}<span>${escapeHtml(market)}</span></span><b class="squad-position-status ${resultTone}">${statusLabel}</b></div>${matchLine}<strong class="squad-position-direction">${escapeHtml(direction)}</strong><p>Got in at <b>${odds.toFixed(2)}x</b> · To win ${currency(payout)}</p>${nowLine}<div class="squad-position-values"><div><small>Staked</small><strong>${currency(stake)}</strong></div><div class="squad-position-exit"><small>${settled ? (position.status === 'won' ? 'Payout' : 'Result') : 'Exit now'}</small><strong class="${resultTone}">${currency(settled && position.status === 'lost' ? 0 : settled ? payout : current)}</strong></div></div>`;
   const openMatchAttrs = selection.eventId ? ` data-open-squad-position="${escapeHtml(selection.eventId)}" tabindex="0" role="link"` : '';
   if (chat) return `<article class="squad-position-card squad-position-card-chat ${resultTone}"${openMatchAttrs}>${body}${betButton}</article>`;
-  return `<article class="squad-position-entry"><header><div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(position.groupId), position.user)}">${escapeHtml(position.user.charAt(0))}</div><strong>${escapeHtml(position.user)}</strong><small>${escapeHtml(formatTimestamp(position.createdAt))}</small></header><div class="squad-position-card ${resultTone}"${openMatchAttrs}>${body}${!settled ? `<footer>${betButton}${isMine ? `<button type="button" class="squad-position-share" data-share-squad-position="${escapeHtml(position.id)}" aria-label="Share position to chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5 16-3-6-8-2Z"/></svg></button>` : ''}</footer>` : ''}</div></article>`;
+  return `<article class="squad-position-entry"><header><div class="avatar-sm ${groupPersonAvatarGradientClass(groupById(position.groupId), position.user)}">${escapeHtml(position.user.charAt(0))}</div><strong>${escapeHtml(position.user)}</strong><small>${escapeHtml(formatTimestamp(position.createdAt))}</small></header><div class="squad-position-card ${resultTone}"${openMatchAttrs}>${body}${!settled ? `<footer>${betButton}${isMine ? `<button type="button" class="squad-position-share" data-share-squad-position="${escapeHtml(position.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 16-8-5 16-3-6-8-2Z"/></svg>${alreadyShared ? 'Shared · send again' : 'Share to chat'}</button>` : ''}</footer>` : ''}</div></article>`;
 }
 
 function squadPositionsTemplate(group, posts) {
@@ -3657,7 +3653,12 @@ function squadPositionsTemplate(group, posts) {
   const visiblePositions = selectedMember === 'all' ? positions : positions.filter((position) => position.userId === selectedMember);
   if (!positions.length) return `<section class="squad-positions-empty" aria-labelledby="squad-positions-title"><h2 id="squad-positions-title">Positions</h2><div class="squad-no-positions"><strong>NO POSITIONS</strong><p>Browse from thousands of markets and share your picks in the Squad</p><a href="/sports/football" data-link>Browse markets</a></div></section>`;
   const totalCost = positions.reduce((total, position) => total + Number(position.stake || 0), 0);
-  return `<section class="squad-positions" aria-labelledby="squad-positions-title"><header><div><h2 id="squad-positions-title">Positions</h2><p>${positions.length} ${positions.length === 1 ? 'position' : 'positions'} · ${currency(totalCost)} spent</p></div><button type="button" class="squad-position-filter-icon" aria-label="Filter positions">☷</button></header><div class="squad-position-filters"><button type="button" class="${selectedMember === 'all' ? 'active' : ''}" data-group-position-member="all"><span aria-hidden="true">◉</span> All ${positions.length}</button>${owners.map((position) => `<button type="button" class="${selectedMember === position.userId ? 'active' : ''}" data-group-position-member="${escapeHtml(position.userId)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, position.user)}" aria-hidden="true">${escapeHtml(position.user.charAt(0))}</span>${escapeHtml(position.user)} ${positions.filter((item) => item.userId === position.userId).length}</button>`).join('')}</div><div class="squad-position-feed">${visiblePositions.map((position) => squadPositionCardTemplate(position)).join('')}</div></section>`;
+  return `<section class="squad-positions" aria-labelledby="squad-positions-title"><header><div><h2 id="squad-positions-title">Positions</h2><p>${positions.length} ${positions.length === 1 ? 'position' : 'positions'} · ${currency(totalCost)} spent</p></div><button type="button" class="squad-position-filter-icon" aria-label="Filter positions">☷</button></header><div class="squad-position-filters"><button type="button" class="${selectedMember === 'all' ? 'active' : ''}" data-group-position-member="all"><span aria-hidden="true">◉</span> All ${positions.length}</button>${owners.map((position) => `<button type="button" class="${selectedMember === position.userId ? 'active' : ''}" data-group-position-member="${escapeHtml(position.userId)}"><span class="avatar-sm ${groupPersonAvatarGradientClass(group, position.user)}" aria-hidden="true">${escapeHtml(position.user.charAt(0))}</span>${escapeHtml(position.user)} ${positions.filter((item) => item.userId === position.userId).length}</button>`).join('')}</div>${(() => {
+    const mineOf = (position) => position.userId === state.user?.id || position.user === 'You' || (state.user?.name && position.user === state.user.name);
+    const mine = visiblePositions.filter(mineOf);
+    const others = visiblePositions.filter((position) => !mineOf(position));
+    return `<h3 class="squad-positions-subhead">Your positions<small>Share one to the chat and the squad can bet it too</small></h3><div class="squad-position-feed">${mine.length ? mine.map((position) => squadPositionCardTemplate(position)).join('') : '<p class="squad-positions-hint">You have no positions here yet. Place a bet on a match, then share it from here.</p>'}</div>${others.length ? `<h3 class="squad-positions-subhead">Shared by the squad<small>History of what members put in the chat</small></h3><div class="squad-position-feed">${others.map((position) => squadPositionCardTemplate(position)).join('')}</div>` : ''}`;
+  })()}</section>`;
 }
 
 function groupDetailTemplate(groupId) {
@@ -4092,7 +4093,7 @@ function render(preserveScroll = true) {
     page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
-  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${positionShareSheetTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
+  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   app.querySelectorAll('.prediction-market-group').forEach(group => {
     if (openMarketGroupIds.has(group.dataset.marketGroupId)) group.open = true;
   ensureEventDetail();
@@ -5351,8 +5352,11 @@ app.addEventListener('click', async (event) => {
     const group = groupById(currentPath().match(/^\/social\/group\/([^/]+)/)?.[1]);
     const position = group ? squadPositionsFor(group).find((item) => item.id === shareSquadPositionButton.dataset.shareSquadPosition) : null;
     if (!group || !position) return;
-    state.positionShareDraft = { groupId: group.id, sourceId: position.sourceId || position.id };
+    // The position becomes an attachment on the chat message box: add a note if you like, then send.
+    state.chatAttachment = { groupId: group.id, sourceId: position.sourceId || position.id };
+    state.groupPanelTab = 'chat';
     render();
+    requestAnimationFrame(() => document.querySelector('[data-group-chat-input]')?.focus());
     return;
   }
   const sharePositionToSquad = event.target.closest('[data-share-position-squad]');
@@ -5360,11 +5364,12 @@ app.addEventListener('click', async (event) => {
     const group = state.groups.find((item) => item.joined);
     if (!group) return;
     state.shareComposer = null;
-    state.positionShareDraft = { groupId: group.id, sourceId: sharePositionToSquad.dataset.sharePositionSquad };
-    render();
+    state.chatAttachment = { groupId: group.id, sourceId: sharePositionToSquad.dataset.sharePositionSquad };
+    state.groupPanelTab = 'chat';
+    navigate(`/social/group/${group.id}`);
     return;
   }
-  if (event.target.closest('[data-position-share-close]') || event.target.matches('[data-position-share-overlay]')) { state.positionShareDraft = null; render(); return; }
+  if (event.target.closest('[data-chat-attachment-remove]')) { state.chatAttachment = null; render(); return; }
   const groupPanelTab = event.target.closest('[data-group-panel-tab]');
   if (groupPanelTab) {
     state.groupPanelTab = groupPanelTab.dataset.groupPanelTab;
@@ -5525,29 +5530,7 @@ app.addEventListener('input', (event) => {
   }
 });
 
-app.addEventListener('change', (event) => {
-  if (event.target.matches('[data-position-share-group]') && state.positionShareDraft) {
-    state.positionShareDraft = { ...state.positionShareDraft, groupId: event.target.value };
-    const draftText = document.querySelector('[data-position-share-form] textarea')?.value || '';
-    render();
-    const box = document.querySelector('[data-position-share-form] textarea');
-    if (box) box.value = draftText;
-  }
-});
-
 app.addEventListener('submit', (event) => {
-  if (event.target.matches('[data-position-share-form]')) {
-    event.preventDefault();
-    const data = new FormData(event.target);
-    const group = groupById(data.get('groupId')?.toString());
-    const sourceId = event.target.dataset.sourceId;
-    const position = group ? squadPositionsFor(group).find((item) => item.sourceId === sourceId || item.id === sourceId) : null;
-    if (!group || !position) { showToast('Could not share that position.'); return; }
-    sendPositionToSquad(group, position, data.get('message')?.toString().trim() || '');
-    showToast(`Shared to ${group.name}.`);
-    if (!currentPath().startsWith(`/social/group/${group.id}`)) navigate(`/social/group/${group.id}`); else { state.groupPanelTab = 'chat'; render(); }
-    return;
-  }
   if (event.target.matches('[data-match-chat-form]')) {
     event.preventDefault();
     if (!state.user) {
@@ -5780,6 +5763,14 @@ app.addEventListener('submit', (event) => {
     const groupId = event.target.dataset.groupId;
     const group = groupById(groupId);
     const message = new FormData(event.target).get('message')?.toString().trim();
+    const attached = state.chatAttachment?.groupId === groupId && group ? squadPositionsFor(group).find((item) => item.sourceId === state.chatAttachment.sourceId || item.id === state.chatAttachment.sourceId) : null;
+    if (attached && group?.joined) {
+      sendPositionToSquad(group, attached, message || '');
+      state.chatAttachment = null;
+      state.chatTypingGroupId = null;
+      render();
+      return;
+    }
     if (!group?.joined || !message) return;
     const nextMessage = {
       id: `CHAT-${Date.now().toString(36).toUpperCase()}`,
@@ -5814,7 +5805,6 @@ document.addEventListener('keydown', (event) => {
       }
     }
   }
-  if (event.key === 'Escape' && state.positionShareDraft) { state.positionShareDraft = null; render(); return; }
   if (event.key === 'Escape' && state.transactionDetailId) { state.transactionDetailId = null; render(); return; }
   if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }
   if (event.key === 'Escape' && state.paymentModalOpen) { state.paymentModalOpen = false; render(); return; }

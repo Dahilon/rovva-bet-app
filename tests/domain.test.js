@@ -9,6 +9,7 @@ import { correctSettlement, settleBet } from '../src/domain/settlements.js';
 import { placeBet } from '../src/application/placeBet.js';
 import { settleBetApplication } from '../src/application/settleBet.js';
 import { singlePendingSelection } from '../src/domain/ticket.js';
+import { walletTransactionStatus } from '../src/domain/walletTransaction.js';
 
 const selection = { eventId: 'demo-event', outcome: 'home', odds: 2.1, home: 'Home', away: 'Away' };
 const idFactory = (() => { let count = 0; return (prefix) => `${prefix}-${++count}`; })();
@@ -32,6 +33,16 @@ test('bet slip keeps only the newest pending selection', () => {
   assert.deepEqual(singlePendingSelection([earlier]), [earlier]);
   assert.deepEqual(singlePendingSelection([earlier, latest]), [latest]);
   assert.deepEqual(singlePendingSelection(null), []);
+});
+
+test('wallet history renders clear transaction states without implying a ledger row means success', () => {
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'pending' }), ['pending', 'Pending']);
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'held' }), ['held', 'Funds held']);
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'succeeded' }), ['succeeded', 'Succeeded']);
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'failed' }), ['failed', 'Failed']);
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'reversed' }), ['reversed', 'Reversed']);
+  assert.deepEqual(walletTransactionStatus({ transactionState: 'reconciliation_required' }), ['reconciliation-required', 'Needs review']);
+  assert.deepEqual(walletTransactionStatus({ status: 'completed' }), ['recorded', 'Recorded']);
 });
 
 test('stake and potential return validation is deterministic', () => {

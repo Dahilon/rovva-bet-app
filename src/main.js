@@ -7,6 +7,7 @@ import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js
 import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat, createChapaDeposit, getChapaDepositStatus, getChapaBanks, createChapaTestWithdrawal, getChapaWithdrawalStatus } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
+import { walletTransactionStatus } from './domain/walletTransaction.js';
 import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
 import { createQuote, getBets, getEvent, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend, getSquads, getSquadChat, getSquadMembers, getSquadPositions, postSquadChat, shareSquadPosition, createSquad as createSquadWithBackend, createSquadInvite as createSquadInviteWithBackend, joinSquad as joinSquadWithBackend } from './api/client.js';
@@ -538,6 +539,7 @@ function mapBackendLedgerEntry(entry) {
   return {
     ...entry,
     type,
+    transactionState: entry.transactionState || entry.state || null,
     amount: Number(entry.amountMinor) / 100,
     amountMinor: Number(entry.amountMinor),
     balanceAfterMinor: Number(entry.balanceAfterMinor),
@@ -1567,12 +1569,11 @@ function transactionReceiptTemplate() {
   const presentation = transactionPresentation(transaction);
   const amount = Number(transaction.amount || 0);
   const fee = Number(transaction.fee || 0);
-  const status = transaction.status || 'completed';
-  const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+  const [statusClass, statusLabel] = walletTransactionStatus(transaction);
   const timeline = [
     ['Initiated', transaction.createdAt],
     ['Authorized', transaction.authorizedAt],
-    [status === 'completed' ? 'Completed' : 'Last updated', transaction.processedAt || transaction.createdAt],
+    [statusClass === 'succeeded' || statusClass === 'recorded' ? 'Completed' : 'Last updated', transaction.processedAt || transaction.createdAt],
   ].filter(([, timestamp]) => timestamp);
   return `<div class="transaction-detail-overlay" data-transaction-overlay>
     <section class="transaction-detail-modal" role="dialog" aria-modal="true" aria-labelledby="transaction-detail-title">
@@ -1580,7 +1581,7 @@ function transactionReceiptTemplate() {
       <div class="transaction-receipt-hero ${presentation.tone}"><span class="transaction-icon ${presentation.tone}">${presentation.icon}</span><div><small>${statusLabel}</small><strong>${amount >= 0 ? '+' : '−'}${currency(Math.abs(amount))}</strong><p>${escapeHtml(transaction.description || 'Wallet activity recorded in the Rovva demo ledger.')}</p></div></div>
       <dl class="transaction-facts">
         <div><dt>Transaction type</dt><dd>${escapeHtml(presentation.group.replace('_', ' '))}</dd></div>
-        <div><dt>Status</dt><dd><span class="transaction-status ${status}">${escapeHtml(statusLabel)}</span></dd></div>
+        <div><dt>Status</dt><dd><span class="transaction-status ${statusClass}">${escapeHtml(statusLabel)}</span></dd></div>
         <div><dt>Currency</dt><dd>ETB</dd></div>
         <div><dt>Gross amount</dt><dd>${currency(Math.abs(amount) + fee)}</dd></div>
         <div><dt>Fee</dt><dd>${currency(fee)}</dd></div>
@@ -3014,11 +3015,11 @@ function protectedAccountTemplate(type) {
     const transactions = filteredTransactions.length
       ? `<div class="transaction-list">${filteredTransactions.map((transaction) => {
           const presentation = transactionPresentation(transaction);
-          const status = transaction.status || 'completed';
+          const [statusClass, statusLabel] = walletTransactionStatus(transaction);
           return `<button class="wallet-transaction" type="button" data-transaction-detail="${escapeHtml(transaction.id)}">
             <span class="transaction-icon ${presentation.tone}">${presentation.icon}</span>
             <span class="transaction-copy"><strong>${escapeHtml(presentation.title)}</strong><small>${escapeHtml(formatTimestamp(transaction.createdAt))} · ${escapeHtml(transaction.id)}</small></span>
-            <span class="transaction-status ${status}">${escapeHtml(status)}</span>
+            <span class="transaction-status ${statusClass}">${escapeHtml(statusLabel)}</span>
             <span class="transaction-amount ${presentation.tone}"><strong>${Number(transaction.amount) >= 0 ? '+' : '−'}${currency(Math.abs(transaction.amount))}</strong><small>Balance ${currency(transaction.closingBalance)}</small></span>
             <i aria-hidden="true">›</i>
           </button>`;
@@ -5005,7 +5006,7 @@ app.addEventListener('click', async (event) => {
   if (event.target.closest('[data-download-statement]')) {
     const rows = ledgerTransactions().map((transaction) => {
       const presentation = transactionPresentation(transaction);
-      return [transaction.id, formatFullTimestamp(transaction.createdAt), presentation.group, transaction.status || 'completed', transaction.method || 'Rovva wallet', Number(transaction.amount || 0).toFixed(2), Number(transaction.fee || 0).toFixed(2), transaction.openingBalance.toFixed(2), transaction.closingBalance.toFixed(2), transaction.providerReference || ''].join('\t');
+      return [transaction.id, formatFullTimestamp(transaction.createdAt), presentation.group, walletTransactionStatus(transaction)[1], transaction.method || 'Rovva wallet', Number(transaction.amount || 0).toFixed(2), Number(transaction.fee || 0).toFixed(2), transaction.openingBalance.toFixed(2), transaction.closingBalance.toFixed(2), transaction.providerReference || ''].join('\t');
     });
     downloadTextFile('rovva-demo-wallet-statement.tsv', ['Transaction ID\tDate\tType\tStatus\tMethod\tAmount ETB\tFee ETB\tOpening balance ETB\tClosing balance ETB\tProvider reference', ...rows, '', 'DEMO STATEMENT — no real funds moved.'].join('\n'));
     showToast('Demo wallet statement downloaded.');
@@ -5021,7 +5022,7 @@ app.addEventListener('click', async (event) => {
       'No real funds moved.',
       '',
       `Transaction: ${presentation.title}`,
-      `Status: ${transaction.status || 'completed'}`,
+      `Status: ${walletTransactionStatus(transaction)[1]}`,
       `Amount: ${currency(transaction.amount)}`,
       `Fee: ${currency(transaction.fee || 0)}`,
       `Opening balance: ${currency(transaction.openingBalance)}`,

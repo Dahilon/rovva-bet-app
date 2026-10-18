@@ -1237,8 +1237,9 @@ img, svg { display:block; max-width:100%; }
 .transaction-copy small { color:var(--text-tertiary); font:550 11px Inter,monospace; }
 .transaction-amount small { color:var(--text-tertiary); font:500 8px Inter,monospace; }
 .transaction-status { padding:0; border-radius:0; background:transparent; color:var(--positive); font-size:9px; font-weight:750; text-transform:capitalize; }
-.transaction-status.pending,.transaction-status.processing { background:transparent; color:var(--status-pending); }
+.transaction-status.pending,.transaction-status.processing,.transaction-status.submitted,.transaction-status.held,.transaction-status.created { background:transparent; color:var(--status-pending); }
 .transaction-status.failed,.transaction-status.reversed { background:transparent; color:var(--text-secondary); }
+.transaction-status.reconciliation-required { background:transparent; color:var(--status-pending); }
 .transaction-amount { min-width:130px; display:grid; gap:5px; text-align:right; }
 .transaction-amount strong { font:750 11px Inter,monospace; }
 .transaction-amount.positive strong { color:var(--text-primary); }

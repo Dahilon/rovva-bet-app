@@ -47,4 +47,8 @@ Apple requires an Apple Services ID, a Sign in with Apple key, a Team ID, and a 
 
 ## Important boundary
 
-The Supabase session token is now attached to Rovva API requests. The Node backend still needs its JWT verification middleware before authenticated wallet, betting, or squad requests are considered production-ready. Until that backend step is completed, this remains a development authentication integration only.
+The Supabase session token is attached to Rovva API requests, and the Node backend currently validates bearer tokens with the Supabase Auth user endpoint. This is the development integration; production still needs a security review of token validation, account authorization, and database access policies.
+
+## Session persistence and multi-user testing follow-up
+
+The Supabase client is configured with `persistSession` and `autoRefreshToken`, but a real Supabase account still needs an end-to-end browser test across refresh, browser restart, token refresh, and sign-out before we rely on that behavior. The signup-page **Skip** action is a local development shortcut: it uses the shared seeded `demo-user`, is not a real identity, and intentionally signs out on page reload. It cannot validate separate users or account isolation. Before any real-user pilot, create two distinct Supabase test users and verify that each can only read its own wallet, bets, and ledger after sign-in, refresh, and sign-out.

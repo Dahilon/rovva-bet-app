@@ -21,6 +21,17 @@ test('missing, invalid or suspended markets do not invent prices', () => {
     assert.equal(positionValuation(bet, event).current, null);
   }
 });
+test('stale or explicitly unavailable bookmaker quotes do not produce current values', () => {
+  for (const event of [
+    { odds: { away: 2 }, marketStatus: 'stale' },
+    { odds: { away: 2 }, marketAvailable: false },
+  ]) {
+    const valuation = positionValuation(bet, event);
+    assert.equal(valuation.currentOdds, null);
+    assert.equal(valuation.current, null);
+    assert.equal(valuation.profit, null);
+  }
+});
 test('zero cost has no percentage and values round to cents', () => {
   const result = positionValuation({ ...bet, stake: 0, potentialReturn: 10 }, { odds: { away: 3 } });
   assert.equal(result.current, 3.33);

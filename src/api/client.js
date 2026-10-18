@@ -1,14 +1,44 @@
 import { getSupabase } from '../auth/supabase.js';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
+let developmentUserId = null;
+
+// The skip-login identity is a local-only test session. Keep it in sessionStorage
+// so a refresh preserves the same demo account, while closing the tab or signing
+// out clears it. Never persist or restore this bypass in production.
+try {
+  const savedDevelopmentUser = import.meta.env.DEV ? sessionStorage.getItem('rovva-dev-user') : null;
+  developmentUserId = typeof savedDevelopmentUser === 'string' && /^dev:[0-9a-f-]{36}$/.test(savedDevelopmentUser) ? savedDevelopmentUser : null;
+  if (savedDevelopmentUser && !developmentUserId) sessionStorage.removeItem('rovva-dev-user');
+} catch {}
+
+export function getOrCreateDevelopmentUserId() {
+  if (!import.meta.env.DEV) return null;
+  if (developmentUserId) return developmentUserId;
+  try {
+    developmentUserId = `dev:${crypto.randomUUID()}`;
+    sessionStorage.setItem('rovva-dev-user', developmentUserId);
+    return developmentUserId;
+  } catch { return null; }
+}
+
+export function setDevelopmentUserId(userId) {
+  developmentUserId = import.meta.env.DEV && typeof userId === 'string' && /^dev:[0-9a-f-]{36}$/.test(userId) ? userId : null;
+  try {
+    if (developmentUserId) sessionStorage.setItem('rovva-dev-user', developmentUserId);
+    else sessionStorage.removeItem('rovva-dev-user');
+  } catch {}
+}
 
 async function request(path, options = {}) {
   const supabase = await getSupabase();
   const session = supabase ? (await supabase.auth.getSession()).data.session : null;
   const authorization = session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {};
+  const developmentUser = developmentUserId;
+  const developmentHeaders = developmentUser ? { 'X-Rovva-Dev-User': developmentUser } : {};
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
-    headers: { Accept: 'application/json', ...authorization, ...(options.headers || {}) },
+    headers: { Accept: 'application/json', ...authorization, ...developmentHeaders, ...(options.headers || {}) },
   });
   let payload = null;
   try { payload = await response.json(); } catch {}
@@ -20,6 +50,7 @@ export const apiBaseUrl = API_BASE_URL;
 
 export const getReplay = () => request('/api/replay');
 export const controlReplay = body => request('/api/replay/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const getSportsbookCoverage = () => request('/api/sportsbook-feed/coverage');
 
 // The list is polled often, so it asks for the slim card view; a single match's full history and markets come from getEvent.
 export async function getEvents() {
@@ -76,6 +107,38 @@ export async function getLedger() {
   const payload = await request('/api/wallet/ledger');
   if (!Array.isArray(payload?.ledger)) throw new Error('Backend returned an invalid ledger response.');
   return payload.ledger;
+}
+
+export async function createChapaDeposit({ amount, phoneNumber, idempotencyKey }) {
+  const payload = await request('/api/wallet/chapa/deposits', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ amount, phoneNumber }),
+  });
+  if (!payload?.intent?.txRef) throw new Error('Backend returned an invalid Chapa test deposit.');
+  return payload;
+}
+
+export async function getChapaDepositStatus(txRef) {
+  return request(`/api/wallet/chapa/deposits/${encodeURIComponent(txRef)}`);
+}
+
+export async function getChapaBanks() {
+  const payload = await request('/api/wallet/chapa/banks');
+  if (!Array.isArray(payload?.banks)) throw new Error('Backend returned an invalid Chapa banks response.');
+  return payload.banks;
+}
+
+export async function createChapaTestWithdrawal({ amount, bankSlug, accountName, accountNumber, idempotencyKey }) {
+  const payload = await request('/api/wallet/chapa/withdrawals', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ amount, bankSlug, accountName, accountNumber }),
+  });
+  if (!payload?.intent?.txRef) throw new Error('Backend returned an invalid Chapa test withdrawal.');
+  return payload;
+}
+
+export async function getChapaWithdrawalStatus(txRef) {
+  return request(`/api/wallet/chapa/withdrawals/${encodeURIComponent(txRef)}`);
 }
 
 export async function getSquads() {
@@ -162,6 +225,22 @@ export async function settleBet({ betId, result, reason }) {
     body: JSON.stringify({ result, reason }),
   });
   if (!payload?.bet?.id || !payload?.wallet) throw new Error('Backend returned an invalid settlement response.');
+  return payload;
+}
+
+export async function requestCashOutOffer(betId) {
+  const payload = await request(`/api/bets/${encodeURIComponent(betId)}/cashout/quote`, { method: 'POST' });
+  if (!payload?.offer?.id || payload.offer.betId !== betId) throw new Error('Backend returned an invalid demo cash-out offer.');
+  return payload.offer;
+}
+
+export async function acceptCashOutOffer({ betId, quoteId }) {
+  const payload = await request(`/api/bets/${encodeURIComponent(betId)}/cashout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quoteId }),
+  });
+  if (!payload?.bet?.id || !payload?.wallet || payload.bet.status !== 'cashed_out') throw new Error('Backend returned an invalid demo cash-out response.');
   return payload;
 }
 

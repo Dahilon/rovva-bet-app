@@ -1,10 +1,10 @@
 import './style.css';
-import { getReplay, controlReplay, apiBaseUrl } from './api/client.js';
+import { getReplay, controlReplay, apiBaseUrl, getOrCreateDevelopmentUserId, setDevelopmentUserId } from './api/client.js';
 import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js';
-import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat } from './api/client.js';
+import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat, createChapaDeposit, getChapaDepositStatus, getChapaBanks, createChapaTestWithdrawal, getChapaWithdrawalStatus } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import depositCoin from './assets/deposit.webp';
@@ -36,12 +36,26 @@ function replayControlsTemplate() {
   if (!replayInfo?.enabled) return '<p>Historical replay is available when the backend is started with <code>npm run replay</code>.</p>';
   const currentFixture = replayInfo.fixtures.find(item => item.id === replayInfo.run?.fixtureId);
   const finished = Boolean(currentFixture && Date.parse(replayInfo.run?.timestamp) >= currentFixture.endMs);
-  return `<section class="replay-controls"><h2>Historical match replay</h2><p>${escapeHtml(replayInfo.run?.timestamp || 'No imported fixture')} · ${finished ? 'Full time' : replayInfo.run?.playing ? 'Playing' : 'Paused'} · ${replayInfo.run?.speed || 1}× speed</p>
+  return `<section class="replay-controls"><h2>Historical match replay</h2><p>${escapeHtml(replayTimeLabel(replayInfo.run?.timeMs))} · ${finished ? 'Full time' : replayInfo.run?.playing ? 'Playing' : 'Paused'} · ${replayInfo.run?.speed || 1}× speed</p>
     <label>Fixture <select data-replay-fixture>${replayInfo.fixtures.map(f => `<option value="${escapeHtml(f.id)}" ${f.id === replayInfo.run?.fixtureId ? 'selected' : ''}>${escapeHtml(f.sport)} · ${escapeHtml(f.name)}</option>`).join('')}</select></label>
-    <div class="replay-actions">${[['restart','Start new run'],['play','Play 60×'],['pause','Pause'],['advance','Advance 5 minutes'],['kickoff','Go to kickoff'],['finish','Finish match'],['suspend','Suspend market'],['resume-market','Resume market']].map(([action,label]) => `<button type="button" data-replay-action="${action}" ${replayBusy || finished && action !== 'restart' ? 'disabled' : ''}>${label}</button>`).join('')}</div>
-    <p>New runs have separate fake-money wallets. Previous runs are preserved. Match results remain hidden until the recorded finish.</p>
+    ${currentFixture ? replayTimelineControl(currentFixture, replayInfo.run?.timeMs, 'replay-timeline-control') : ''}
+    <div class="replay-actions"><label>Playback speed<select data-replay-speed>${[60,600,3600].map(speed => `<option value="${speed}" ${Number(replayInfo.run?.speed || 60) === speed ? 'selected' : ''}>${speed}×</option>`).join('')}</select></label>${[['restart','Start new run'],['play','Play'],['pause','Pause'],['advance','Advance 5 minutes'],['kickoff','Go to kickoff'],['finish','Finish match'],['suspend','Suspend market'],['resume-market','Resume market']].map(([action,label]) => `<button type="button" data-replay-action="${action}" ${replayBusy || finished && action !== 'restart' ? 'disabled' : ''}>${label}</button>`).join('')}</div>
+    <p>Recorded odds only change when the archive has a new quote; no prices are interpolated. New runs have separate fake-money wallets. Previous runs are preserved. Match results remain hidden until the recorded finish.</p>
     ${replayInfo.run ? `<a href="/event/${escapeHtml(replayInfo.run.fixtureId)}" data-link>Open selected match →</a>` : ''}
     <p>${replayInfo.coverage.imported} replayable fixtures · ${replayInfo.coverage.participantAssets} verified participant images</p></section>`;
+}
+
+function replayTimeLabel(value) {
+  const time = Number(value);
+  return Number.isFinite(time) ? new Date(time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Recorded time unavailable';
+}
+
+function replayTimelineControl(fixture, value, className = '') {
+  const min = Number(fixture.replayStartMs ?? fixture.startMs);
+  const max = Number(fixture.endMs);
+  const time = Math.min(max, Math.max(min, Number(value) || min));
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return '';
+  return `<label class="replay-timeline-control ${className}"><span>Recorded match time</span><input type="range" min="${min}" max="${max}" step="1000" value="${time}" data-replay-time aria-label="Choose recorded match time" ${replayBusy ? 'disabled' : ''}><output data-replay-time-output>${escapeHtml(replayTimeLabel(time))}</output></label>`;
 }
 
 function featuredReplayControlsTemplate(eventId) {
@@ -49,35 +63,71 @@ function featuredReplayControlsTemplate(eventId) {
   if (!replayInfo?.enabled || !event || replayInfo.run?.fixtureId !== event.id) return '';
   const playing = Boolean(replayInfo.run?.playing);
   const finished = ['final', 'void'].includes(event.status);
-  const playPauseLabel = finished ? 'Full time' : playing ? 'Ⅱ Pause' : '▶ Play 60×';
-  const playPauseAccessibleLabel = finished ? 'Replay finished' : playing ? 'Pause historical replay' : 'Play historical replay at 60 times speed';
+  const speed = Number(replayInfo.run?.speed || 60);
+  const playPauseLabel = finished ? 'Full time' : playing ? 'Ⅱ Pause' : `▶ Play ${speed}×`;
+  const playPauseAccessibleLabel = finished ? 'Replay finished' : playing ? 'Pause historical replay' : `Play historical replay at ${speed} times speed`;
   const replayControlsDisabled = replayBusy || state.betSubmitting;
+  const fixture = replayInfo.fixtures.find(item => item.id === event.id);
   return `<div class="featured-replay-controls" role="region" aria-label="Historical match playback controls">
     <span><i></i>RECORDED MATCH · ${escapeHtml(event.replayMinute || (event.status === 'final' ? 'FULL TIME' : 'PRE-MATCH'))} · ${escapeHtml(event.home)} vs ${escapeHtml(event.away)}</span>
+    ${fixture ? replayTimelineControl(fixture, replayInfo.run?.timeMs, 'featured-replay-timeline') : ''}
+    <label class="replay-inline-speed">Speed<select data-replay-speed>${[60,600,3600].map(speed => `<option value="${speed}" ${Number(replayInfo.run?.speed || 60) === speed ? 'selected' : ''}>${speed}×</option>`).join('')}</select></label>
     <button type="button" data-replay-action="${playing ? 'pause' : 'play'}" aria-label="${playPauseAccessibleLabel}" ${replayControlsDisabled || finished && !playing ? 'disabled' : ''}>${playPauseLabel}</button>
     <button type="button" data-replay-action="advance" aria-label="Advance replay by five minutes" ${replayControlsDisabled || finished ? 'disabled' : ''}>+5 min</button>
+    <button type="button" data-replay-action="finish" aria-label="Finish historical match and settle bets" ${replayControlsDisabled || finished ? 'disabled' : ''}>Full time</button>
     <button class="replay-restart-button" type="button" data-replay-action="restart" data-replay-fixture-id="${escapeHtml(event.id)}" aria-label="Restart this recorded match from its opening point" title="Restart this match from the beginning" ${replayControlsDisabled ? 'disabled' : ''}>↺ Restart</button>
     <a href="/demo/states" data-link>Choose match</a>
   </div>`;
 }
 
 function marketUnavailableMessage(event) {
-  if (!event?.replay || event.marketAvailable !== false || ['final', 'void'].includes(event.status)) return '';
-  return event.marketStatus === 'suspended'
-    ? 'Temporarily paused · try again shortly.'
-    : 'Price updating · try again shortly.';
+  if (!event || ['final', 'void'].includes(event.status)) return '';
+  const reason = event.marketUnavailableReason;
+  if (event.marketStatus === 'suspended') return 'Market suspended · betting paused.';
+  if (reason === 'match-state-unverified' || event.marketStatus === 'unverified-live') return 'Live match status is not verified · betting paused.';
+  if (reason === 'provider-configuration') return 'Odds API key is not configured on the server · betting paused.';
+  if (reason === 'provider-quota') return 'Not enough Odds API credits for this refresh · betting paused. Reduce the regions/markets or add credits.';
+  if (reason === 'provider-auth') return 'Odds feed rejected its API key · betting paused. Check the server-side key.';
+  if (reason === 'provider-access') return 'Odds feed access was denied · betting paused. Check provider plan permissions.';
+  if (reason === 'provider-rate-limit') return 'Odds provider rate limit reached · betting paused. Automatic checks continue.';
+  if (reason === 'provider-timeout') return 'Odds provider timed out · betting paused. Automatic checks continue.';
+  if (reason === 'provider-network') return 'Could not connect to the odds provider · betting paused. Automatic checks continue.';
+  if (['provider-upstream', 'provider-error', 'feed-outage'].includes(reason)) return 'Odds provider is unavailable · betting paused. Automatic checks continue.';
+  if (reason === 'incomplete-1x2') return 'Complete match odds are unavailable · betting paused.';
+  if (event.marketStatus === 'stale' || reason === 'feed-stale') return 'Latest bookmaker quote is stale · betting paused.';
+  if (event.marketAvailable === false) return 'Market unavailable · betting paused.';
+  return '';
 }
 
 function marketUnavailableNotice(event) {
   const message = marketUnavailableMessage(event);
-  return message ? `<p class="market-state-notice" role="status"><i aria-hidden="true"></i>${escapeHtml(message)}</p>` : '';
+  if (!message) return '';
+  const lastCheck = event.feedLastRefreshAttemptAt ? `Last feed check ${relativeTimestamp(event.feedLastRefreshAttemptAt)}` : '';
+  return `<p class="market-state-notice" role="status"><i aria-hidden="true"></i><span>${escapeHtml(message)}${lastCheck ? `<small>${escapeHtml(lastCheck)}</small>` : ''}</span></p>`;
 }
 const demoIdFactory = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 const safeJson = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
 const savedTicket = safeJson('rovva-ticket', []);
-const savedSession = null;
+const savedSession = (() => {
+  // Only restore the explicitly selected local development bypass. Real users
+  // are restored by the Supabase session listener, not browser storage.
+  try {
+    const userId = import.meta.env.DEV ? sessionStorage.getItem('rovva-dev-user') : null;
+    if (!userId || !/^dev:[0-9a-f-]{36}$/.test(userId)) return null;
+    return {
+      id: userId,
+      name: 'Demo Player',
+      provider: 'Development account · fake ETB',
+      identity: 'local-development',
+      balance: 1000,
+      avatarGradient: 'avatar-gradient-0',
+    };
+  } catch {
+    return null;
+  }
+})();
 const savedLocale = localStorage.getItem('rovva-locale');
 const detectLocale = () => {
   const browserLocales = [...(navigator.languages || []), navigator.language].filter(Boolean);
@@ -192,7 +242,14 @@ const state = {
   accountMenuOpen: false,
   notificationsOpen: false,
   paymentModalOpen: false,
+  paymentMode: 'deposit',
   paymentMethod: 'telebirr',
+  paymentAmount: '',
+  paymentNotice: '',
+  paymentError: '',
+  paymentBusy: false,
+  chapaBanks: [],
+  paymentPendingTxRef: '',
   bets: [],
   transactions: [],
   accountWallet: null,
@@ -466,8 +523,18 @@ function mapBackendBet(bet) {
   };
 }
 
+// Money that is committed but not spendable: stakes on open bets and withdrawals in flight (held), and deposits awaiting confirmation (pending).
+function walletHoldNote(wallet) {
+  const held = Number(wallet?.held) || 0;
+  const pendingIn = Number(wallet?.pendingIn) || 0;
+  const parts = [];
+  if (held > 0) parts.push(`${currency(held)} in play or on its way out`);
+  if (pendingIn > 0) parts.push(`${currency(pendingIn)} deposit awaiting confirmation`);
+  return parts.length ? parts.join(' · ') : 'Available for simulated bets';
+}
+
 function mapBackendLedgerEntry(entry) {
-  const type = entry.type === 'cash_out' ? 'refund' : entry.type;
+  const type = entry.type === 'cash_out' || entry.type === 'withdrawal_refund' ? 'refund' : entry.type === 'withdrawal_pending' ? 'withdrawal' : entry.type;
   return {
     ...entry,
     type,
@@ -477,14 +544,25 @@ function mapBackendLedgerEntry(entry) {
     createdAt: entry.createdAt || entry.created_at,
     processedAt: entry.createdAt || entry.created_at,
     fee: 0,
-    status: 'completed',
-    method: 'Rovva wallet',
+    status: entry.type === 'withdrawal_pending' ? 'pending' : 'completed',
+    method: ['deposit', 'withdrawal'].includes(type) ? 'Chapa test mode' : 'Rovva wallet',
     providerReference: entry.betId || entry.id,
     label: entry.description || (type === 'bet_stake' ? 'Bet stake' : type === 'winnings' ? 'Bet winnings' : 'Wallet adjustment'),
   };
 }
 
 async function loadBackendAccount() {
+  // Replay provides public fixture/market data, not an anonymous shared wallet.
+  // Private account endpoints still require Skip Login or a real signed-in user.
+  if (!state.user) {
+    state.accountWallet = null;
+    state.bets = [];
+    state.transactions = [];
+    state.accountStatus = 'ready';
+    state.accountError = '';
+    render();
+    return;
+  }
   state.accountStatus = 'loading';
   state.accountError = '';
   try {
@@ -494,6 +572,25 @@ async function loadBackendAccount() {
     state.transactions = ledger.map(mapBackendLedgerEntry);
     if (state.user) state.user.balance = Number(wallet.balance);
     state.accountStatus = 'ready';
+    const returnedTxRef = new URLSearchParams(location.search).get('chapa_tx_ref');
+    if (returnedTxRef && state.user) {
+      let finalPaymentState = false;
+      try {
+        const payment = await getChapaDepositStatus(returnedTxRef);
+        finalPaymentState = ['success', 'failed'].includes(payment.intent?.status);
+        if (payment.wallet) {
+          state.accountWallet = payment.wallet;
+          state.transactions = (await getLedger()).map(mapBackendLedgerEntry);
+          state.user.balance = Number(payment.wallet.balance);
+        }
+        showToast(payment.intent?.status === 'success' ? 'Chapa test deposit verified. Demo wallet updated.' : `Chapa test deposit status: ${payment.intent?.status || 'pending'}. No credit was added.`);
+      } catch (error) { showToast(error.message || 'Could not verify the Chapa test deposit yet.'); }
+      if (finalPaymentState) {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete('chapa_tx_ref');
+        history.replaceState(history.state, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+      }
+    }
   } catch (error) {
     state.accountStatus = 'error';
     state.accountError = error instanceof Error ? error.message : 'The backend account API is unavailable.';
@@ -901,12 +998,12 @@ async function requestBetQuote(selection) {
     selection.previousOdds = selection.odds;
     selection.odds = String(quote.odds);
     selection.priceUpdated = true;
-    state.betQuote = null;
-    state.betSubmitting = false;
     persistTicket();
-    showToast('Odds changed. Review the updated price and place the bet again.');
+    // The quote we just received is the fresh executable price. Previously we
+    // discarded it and forced another click, which could loop forever when a
+    // feed moved again before the second attempt.
+    showToast(`Price updated to ${Number(quote.odds).toFixed(2)}x. Placing at the current price.`);
     render();
-    return null;
   }
   delete selection.priceUpdated;
   delete selection.previousOdds;
@@ -983,7 +1080,11 @@ async function refreshPositions() {
       let selectionEnd = null;
       unchangedPolls = marketChanged ? 0 : unchangedPolls + 1;
       try { selectionStart = focused.selectionStart; selectionEnd = focused.selectionEnd; } catch {}
-      if (!state.shareComposer) {
+      // The payment overlay is independent of live market/position updates.
+      // Rebuilding the page while it is open repeatedly detaches its controls,
+      // restarts its entrance animation and can interrupt typing/submission.
+      // Keep the latest data in state and render it when the modal closes.
+      if (!state.shareComposer && !state.paymentModalOpen) {
         render();
         if (focusSelector) {
           const replacement = app.querySelector(focusSelector);
@@ -1149,11 +1250,31 @@ function downloadTextFile(filename, contents) {
 
 function applyAuthSession(session) {
   if (!session?.user) {
+    // A local skip-login session is intentionally not a Supabase session. Keep
+    // it active across refreshes in development; production still requires a
+    // real authenticated session and anonymous visitors remain private.
+    let keepDevelopmentSession = false;
+    try {
+      keepDevelopmentSession = import.meta.env.DEV && state.user?.id?.startsWith('dev:') && sessionStorage.getItem('rovva-dev-user') === state.user.id;
+    } catch {}
+    if (keepDevelopmentSession) {
+      setDevelopmentUserId(state.user.id);
+      loadBackendAccount();
+      render();
+      return;
+    }
+    setDevelopmentUserId(null);
     state.user = null;
+    state.accountWallet = null;
+    state.bets = [];
+    state.transactions = [];
+    state.accountStatus = 'ready';
+    state.accountError = '';
     persistSession();
     render();
     return;
   }
+  setDevelopmentUserId(null);
   const metadata = session.user.user_metadata || {};
   state.user = {
     id: session.user.id,
@@ -1191,10 +1312,16 @@ async function beginProviderAuth(provider) {
 
 function skipAuthForDevelopment() {
   if (!import.meta.env.DEV) return;
+  const userId = getOrCreateDevelopmentUserId();
+  if (!userId) {
+    showToast('Could not create a local development account in this browser.');
+    return;
+  }
+  setDevelopmentUserId(userId);
   state.user = {
-    id: 'demo-user',
+    id: userId,
     name: 'Demo Player',
-    provider: 'Development bypass',
+    provider: 'Development account · fake ETB',
     identity: 'local-development',
     balance: Number(state.accountWallet?.balance ?? 1000),
     avatarGradient: randomAvatarGradientClass(),
@@ -1387,7 +1514,7 @@ function accountMenuTemplate() {
     </div>`;
   }
   return `<div class="account-menu" role="menu">
-    <a class="account-menu-user" href="/profile" data-link role="menuitem"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><strong>${escapeHtml(state.user.name)}</strong><small>${currency(state.user.balance)}</small></div><i>›</i></a>
+    <a class="account-menu-user" href="/profile" data-link role="menuitem"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><strong>${escapeHtml(state.user.name)}</strong><small>${state.user.id?.startsWith('dev:') ? 'Development account · fake ETB' : currency(state.user.balance)}</small></div><i>›</i></a>
     <a href="/my-bets" data-link role="menuitem"><span>◎</span><b>My Bets</b></a>
     <a href="/wallet" data-link role="menuitem"><span>◫</span><b>Wallet</b><em>${currency(state.user.balance)}</em></a>
     <div class="settings-divider"></div>
@@ -1404,25 +1531,31 @@ function accountMenuTemplate() {
 
 function paymentModalTemplate() {
   if (!state.paymentModalOpen) return '';
-  const methods = [
-    { id: 'telebirr', mark: 't', name: 'telebirr', detail: 'Ethio telecom mobile money' },
-    { id: 'mpesa', mark: 'M', name: 'M-PESA', detail: 'Safaricom Ethiopia mobile money' },
-    { id: 'cbebirr', mark: 'C', name: 'CBE Birr', detail: 'Commercial Bank of Ethiopia wallet' },
-    { id: 'bank', mark: '▥', name: 'Ethiopian bank transfer', detail: 'Transfer from a supported local bank' },
-    { id: 'card', mark: '▰', name: 'Debit card', detail: 'Supported Ethiopian-issued cards' },
-  ];
+  const withdrawing = state.paymentMode === 'withdrawal';
+  const amount = Number(state.paymentAmount);
   return `<div class="payment-modal-overlay" data-payment-overlay>
     <section class="payment-modal" role="dialog" aria-modal="true" aria-labelledby="payment-modal-title">
-      <header><h2 id="payment-modal-title">Payments</h2><button type="button" data-payment-close aria-label="Close payments">×</button></header>
-      <p>Choose how you would add ETB in Ethiopia.</p>
-      <div class="payment-methods">
-        ${methods.map((method) => `<button class="payment-method ${state.paymentMethod === method.id ? 'selected' : ''}" type="button" data-payment-method="${method.id}">
-          <span class="payment-mark ${method.id}" aria-hidden="true">${method.mark}</span>
-          <span><strong>${method.name}</strong><small>${method.detail}</small></span>
-          <i aria-hidden="true">${state.paymentMethod === method.id ? '✓' : '›'}</i>
-        </button>`).join('')}
+      <header><h2 id="payment-modal-title">${withdrawing ? 'Withdraw' : 'Deposit'}</h2><button type="button" data-payment-close aria-label="Close payments">×</button></header>
+      <p>${withdrawing ? 'Submit a test payout request through Chapa. It may remain pending until Chapa reports its final status.' : 'Chapa hosted checkout will show the available test payment methods.'}</p>
+      <div class="payment-mode-switch" role="tablist" aria-label="Wallet action">
+        <button type="button" role="tab" aria-selected="${!withdrawing}" class="${!withdrawing ? 'selected' : ''}" data-payment-mode="deposit">Deposit</button>
+        <button type="button" role="tab" aria-selected="${withdrawing}" class="${withdrawing ? 'selected' : ''}" data-payment-mode="withdrawal">Withdraw</button>
       </div>
-      <small>Demo interface only. No funds will move and provider connections are not active.</small>
+      ${state.paymentNotice ? `<div class="payment-provider-notice" role="status" aria-live="polite"><strong>Chapa test result</strong><span>${escapeHtml(state.paymentNotice)}</span>${state.paymentPendingTxRef ? '<button type="button" data-payment-check-status>Check transfer status</button>' : ''}<button type="button" data-payment-reset>Back to ${withdrawing ? 'withdrawal' : 'deposit'} details</button></div>` : `
+        <label class="payment-amount-label" for="payment-amount">${withdrawing ? 'Withdrawal amount' : 'Deposit amount'} <span>ETB</span></label>
+        <div class="payment-amount-field"><span>ETB</span><input id="payment-amount" data-payment-amount type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(state.paymentAmount)}" aria-describedby="payment-amount-hint"></div>
+        <small class="payment-amount-hint" id="payment-amount-hint">Test mode only · ETB ${amount > 0 ? amount.toFixed(2) : '—'} affects the fake Rovva wallet only after provider verification.</small>
+        ${!withdrawing ? '<label class="payment-phone-field">Ethiopian mobile number<input data-payment-phone type="tel" inputmode="tel" autocomplete="tel" maxlength="14" placeholder="09xxxxxxxx or 07xxxxxxxx" aria-describedby="payment-phone-hint"></label><small class="payment-amount-hint" id="payment-phone-hint">Chapa requires a phone number for high-risk merchant categories. Use a Chapa test number.</small>' : ''}
+        ${withdrawing ? `<div class="payment-payout-fields">
+          <label>Bank or wallet<select data-payment-bank-slug><option value="">Choose a test destination</option>${state.chapaBanks.map((bank) => `<option value="${escapeHtml(bank.id)}">${escapeHtml(bank.name)}</option>`).join('')}</select></label>
+          <label>Account holder name<input data-payment-account-name type="text" autocomplete="off" maxlength="120" placeholder="Test account name"></label>
+          <label>Account number<input data-payment-account-number type="text" inputmode="numeric" autocomplete="off" maxlength="40" placeholder="Sandbox account number"></label>
+          <small>Use Chapa-approved test recipient details only. A pending payout reserves this fake-wallet amount until Chapa confirms success or failure; a confirmed failure releases it. Account number is not stored by Rovva.</small>
+        </div>` : `<div class="payment-checkout-note"><strong>Secure hosted checkout</strong><span>Card and supported local methods are selected on Chapa. Rovva will verify the transaction server-side before crediting the demo wallet.</span></div>`}
+        ${state.paymentError ? `<p class="payment-form-error" role="alert">${escapeHtml(state.paymentError)}</p>` : ''}
+        <button class="payment-continue" type="button" data-payment-continue ${state.paymentBusy ? 'disabled' : ''}>${state.paymentBusy ? 'Connecting to Chapa…' : `${withdrawing ? 'Request test payout' : 'Continue to Chapa'}${amount > 0 ? ` · ETB ${amount.toFixed(2)}` : ''}`}</button>
+      `}
+      <small>Chapa test mode only. No real funds or real-money wagering. Real payments remain disabled pending legal, provider, and account approval.</small>
     </section>
   </div>`;
 }
@@ -1984,7 +2117,7 @@ function syncMatchChatPolling() {
 
 async function sendMatchChat(eventId, body, existing = null) {
   const chat = matchChatFor(eventId);
-  const item = existing || { clientId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: state.user?.name || 'You', userId: state.user?.id || 'demo-user', body };
+  const item = existing || { clientId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: state.user?.name || 'You', userId: state.user?.id || 'anonymous', body };
   item.status = 'sending';
   if (!existing) chat.pending.push(item);
   patchMatchChat(eventId);
@@ -2825,6 +2958,16 @@ function moreMarketsTemplate(event) {
   </section>`;
 }
 
+function historicalReplayNotice(event) {
+  if (!event?.replay) return '';
+  const marketCount = Number(event.markets || event.availableMarkets?.length || 0);
+  const quoteTime = event.replayTime ? formatFullTimestamp(event.replayTime) : 'recorded timestamp unavailable';
+  return `<aside class="historical-replay-notice" role="status" aria-label="Temporary historical replay data">
+    <div><strong>Temporary historical replay</strong><span>Recorded ${escapeHtml(event.oddsSource || 'bookmaker')} quotes · ${marketCount} available markets</span></div>
+    <small>Price snapshot · ${escapeHtml(quoteTime)} · fake-money testing only</small>
+  </aside>`;
+}
+
 function eventTemplate(id) {
   const event = eventById(id);
   if (!event) return notFoundTemplate();
@@ -2841,6 +2984,7 @@ function eventTemplate(id) {
       <h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1>
       ${eventLiveMarketHeader(event)}
     </section>
+    ${historicalReplayNotice(event)}
     ${eventChartTemplate(event)}
     ${eventMarketTemplate(event)}
     ${moreMarketsTemplate(event)}
@@ -2883,7 +3027,7 @@ function protectedAccountTemplate(type) {
     return `<main id="main-content" class="shell-width simple-page account-page wallet-page">
       <section class="account-page-head wallet-page-head"><div><span>Fake ETB wallet</span><h1>Wallet</h1><p>Track every demo deposit, withdrawal and bet movement from one auditable history.</p></div><div class="wallet-actions"><button type="button" data-demo-withdraw>Withdraw</button><button type="button" data-demo-deposit>Deposit</button></div></section>
       <section class="wallet-overview-grid">
-        <article class="wallet-balance-card"><small>Available balance</small><strong>${currency(state.user.balance)}</strong><span>Available for simulated bets</span></article>
+        <article class="wallet-balance-card"><small>Available balance</small><strong>${currency(state.user.balance)}</strong><span>${walletHoldNote(state.accountWallet)}</span></article>
         <div class="wallet-metric-grid">
           <article><small>Open bets</small><strong>${currency(demoOpenBetsValue())}</strong><span>${state.bets.filter((bet) => ['pending', 'open', 'live'].includes(bet.status)).length} active</span></article>
           <article><small>Pending withdrawals</small><strong>${currency(metrics.pendingWithdrawals)}</strong><span>Nothing awaiting review</span></article>
@@ -4091,6 +4235,22 @@ function setupFeaturedActivity() {
 
 function render(preserveScroll = true) {
   const y = preserveScroll ? window.scrollY : 0;
+  const paymentModalAlreadyOpen = state.paymentModalOpen && Boolean(app.querySelector('.payment-modal-overlay'));
+  const focusedPaymentControl = paymentModalAlreadyOpen && app.contains(document.activeElement)
+    && document.activeElement.closest('.payment-modal') ? document.activeElement : null;
+  const focusedPaymentSelector = focusedPaymentControl
+    ? focusedPaymentControl.id
+      ? `#${CSS.escape(focusedPaymentControl.id)}`
+      : focusedPaymentControl.getAttributeNames()
+        .filter((name) => name.startsWith('data-'))
+        .map((name) => `[${name}="${CSS.escape(focusedPaymentControl.getAttribute(name))}"]`)
+        .join('')
+    : null;
+  const focusedPaymentValue = focusedPaymentControl && 'value' in focusedPaymentControl ? focusedPaymentControl.value : null;
+  let focusedPaymentSelection = null;
+  if (focusedPaymentControl) {
+    try { focusedPaymentSelection = [focusedPaymentControl.selectionStart, focusedPaymentControl.selectionEnd]; } catch {}
+  }
   const openMarketGroupIds = new Set([...app.querySelectorAll('.prediction-market-group[open]')].map(group => group.dataset.marketGroupId));
   const previousChartViewport = destroyEventChart.getViewport?.() || null;
   destroyEventChart();
@@ -4110,6 +4270,18 @@ function render(preserveScroll = true) {
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
   app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
+  const paymentModal = app.querySelector('.payment-modal-overlay');
+  if (paymentModalAlreadyOpen && paymentModal) paymentModal.classList.add('payment-modal-overlay--stable');
+  if (focusedPaymentSelector && paymentModal) {
+    const replacement = paymentModal.querySelector(focusedPaymentSelector);
+    if (replacement) {
+      if (focusedPaymentValue !== null && 'value' in replacement) replacement.value = focusedPaymentValue;
+      replacement.focus({ preventScroll: true });
+      if (focusedPaymentSelection?.[0] !== null && focusedPaymentSelection?.[1] !== null) {
+        try { replacement.setSelectionRange(...focusedPaymentSelection); } catch {}
+      }
+    }
+  }
   app.querySelectorAll('.prediction-market-group').forEach(group => {
     if (openMarketGroupIds.has(group.dataset.marketGroupId)) group.open = true;
   ensureEventDetail();
@@ -4145,7 +4317,7 @@ function render(preserveScroll = true) {
   }
   document.querySelector('[data-header]')?.classList.toggle('scrolled', y > 4);
   if (state.authModalOpen) requestAnimationFrame(() => (document.querySelector('[autofocus]') || document.querySelector('[data-auth-close]'))?.focus());
-  if (state.paymentModalOpen) requestAnimationFrame(() => document.querySelector('[data-payment-close]')?.focus());
+  if (state.paymentModalOpen && !paymentModalAlreadyOpen) requestAnimationFrame(() => document.querySelector('[data-payment-close]')?.focus());
   if (state.betException) requestAnimationFrame(() => document.querySelector('[data-exception-close]')?.focus());
   if (state.transactionDetailId) requestAnimationFrame(() => document.querySelector('[data-transaction-close]')?.focus());
   if (state.betReviewOpen || state.receipt) requestAnimationFrame(() => document.querySelector('.bet-flow-modal button')?.focus());
@@ -4273,7 +4445,8 @@ app.addEventListener('click', async (event) => {
     const action = replayAction.dataset.replayAction;
     const fixtureId = replayAction.dataset.replayFixtureId || app.querySelector('[data-replay-fixture]')?.value || replayInfo?.run?.fixtureId;
     const fixture = replayInfo.fixtures.find(f => f.id === replayInfo.run?.fixtureId);
-    const body = action === 'kickoff' ? { action: 'advance', seconds: Math.max(1, (fixture.startMs - Date.parse(replayInfo.run.timestamp)) / 1000) } : { action, fixtureId, seconds: 300, speed: 60 };
+    const selectedSpeed = Number(app.querySelector('[data-replay-speed]')?.value) || 60;
+    const body = action === 'kickoff' ? { action: 'advance', seconds: Math.max(1, (fixture.startMs - Date.parse(replayInfo.run.timestamp)) / 1000) } : { action, fixtureId, seconds: 300, speed: selectedSpeed };
     replayBusy = true;
     try {
       replayInfo = await controlReplay(body);
@@ -4338,6 +4511,10 @@ app.addEventListener('click', async (event) => {
         if (selection && state.user && state.stake > 0) placeCurrentBet();
       } else if (exceptionId === 'insufficient-balance') {
         state.paymentModalOpen = true;
+        state.paymentMode = 'deposit';
+        state.paymentAmount = '';
+        state.paymentError = '';
+        state.paymentNotice = '';
       } else if (exceptionId === 'minimum-stake') {
         state.stake = 10;
         persistTicket();
@@ -4406,7 +4583,13 @@ app.addEventListener('click', async (event) => {
   }
   if (event.target.closest('[data-demo-logout]')) {
     await signOut();
+    setDevelopmentUserId(null);
     state.user = null;
+    state.accountWallet = null;
+    state.bets = [];
+    state.transactions = [];
+    state.accountStatus = 'ready';
+    state.accountError = '';
     state.accountMenuOpen = false;
     persistSession();
     showToast('You have logged out of Rovva.');
@@ -4460,12 +4643,25 @@ app.addEventListener('click', async (event) => {
   }
   if (event.target.closest('[data-demo-deposit]')) {
     state.paymentModalOpen = true;
+    state.paymentMode = 'deposit';
+    state.paymentAmount = '';
+    state.paymentError = '';
+    state.paymentNotice = '';
+    state.paymentPendingTxRef = '';
     state.accountMenuOpen = false;
     render();
     return;
   }
   if (event.target.closest('[data-demo-withdraw]')) {
-    showToast('Demo withdrawals are shown in history, but initiating a new withdrawal is not active yet.');
+    state.paymentModalOpen = true;
+    state.paymentMode = 'withdrawal';
+    state.paymentAmount = '';
+    state.paymentError = '';
+    state.paymentNotice = '';
+    state.paymentPendingTxRef = '';
+    state.accountMenuOpen = false;
+    render();
+    if (!state.chapaBanks.length) getChapaBanks().then((banks) => { state.chapaBanks = banks; if (state.paymentModalOpen && state.paymentMode === 'withdrawal') render(); }).catch((error) => { state.paymentError = error.message || 'Could not load Chapa test banks.'; render(); });
     return;
   }
   if (event.target.closest('[data-payment-close]') || event.target.matches('[data-payment-overlay]')) {
@@ -4479,10 +4675,106 @@ app.addEventListener('click', async (event) => {
     render();
     return;
   }
+  const paymentMode = event.target.closest('[data-payment-mode]');
+  if (paymentMode) {
+    state.paymentMode = paymentMode.dataset.paymentMode;
+    state.paymentError = '';
+    state.paymentNotice = '';
+    render();
+    return;
+  }
+  if (event.target.closest('[data-payment-continue]')) {
+    const amount = Number(document.querySelector('[data-payment-amount]')?.value);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      state.paymentError = 'Enter an amount greater than zero.';
+      render();
+      return;
+    }
+    const withdrawal = state.paymentMode === 'withdrawal';
+    const phoneNumber = document.querySelector('[data-payment-phone]')?.value.trim() || '';
+    const accountName = document.querySelector('[data-payment-account-name]')?.value.trim() || '';
+    const accountNumber = document.querySelector('[data-payment-account-number]')?.value.trim() || '';
+    const bankSlug = document.querySelector('[data-payment-bank-slug]')?.value || '';
+    if (withdrawal && (!/^[A-Za-z0-9_-]{2,40}$/.test(bankSlug) || !accountName || !/^[A-Za-z0-9-]{4,40}$/.test(accountNumber))) {
+      state.paymentError = 'Choose a test bank or wallet and enter valid sandbox account details.';
+      render();
+      return;
+    }
+    if (!withdrawal && !/^0[79]\d{8}$/.test(phoneNumber.replace(/[\s-]/g, ''))) {
+      state.paymentError = 'Enter a valid 10-digit Ethiopian phone number starting with 09 or 07.';
+      render();
+      return;
+    }
+    state.paymentAmount = amount.toFixed(2);
+    state.paymentError = '';
+    state.paymentNotice = '';
+    state.paymentBusy = true;
+    render();
+    (async () => {
+      try {
+        const idempotencyKey = `chapa-${withdrawal ? 'withdrawal' : 'deposit'}-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`;
+        if (!withdrawal) {
+          const payment = await createChapaDeposit({ amount, phoneNumber: phoneNumber.replace(/[\s-]/g, ''), idempotencyKey });
+          if (!payment.checkoutUrl) throw new Error('Chapa did not return a checkout link.');
+          window.location.assign(payment.checkoutUrl);
+          return;
+        }
+        const result = await createChapaTestWithdrawal({ amount, bankSlug, accountName, accountNumber, idempotencyKey });
+        state.paymentBusy = false;
+        state.paymentNotice = result.intent.status === 'success'
+          ? `Chapa verified the test payout. ETB ${amount.toFixed(2)} was debited from the fake Rovva wallet; no real payout occurred.`
+          : result.intent.status === 'failed'
+            ? 'Chapa test payout failed. The reserved fake-wallet amount has been released.'
+            : 'Chapa test payout is pending. The amount is reserved in your fake wallet until final status is confirmed.';
+        state.paymentPendingTxRef = result.intent.status === 'pending' ? result.intent.txRef : '';
+        await loadBackendAccount();
+      } catch (error) {
+        state.paymentBusy = false;
+        state.paymentError = error.message || 'Chapa test request failed.';
+        render();
+      }
+    })();
+    return;
+  }
+  if (event.target.closest('[data-payment-reset]')) {
+    state.paymentNotice = '';
+    state.paymentError = '';
+    state.paymentPendingTxRef = '';
+    render();
+    return;
+  }
+  if (event.target.closest('[data-payment-check-status]')) {
+    const txRef = state.paymentPendingTxRef;
+    if (!txRef) return;
+    state.paymentBusy = true;
+    render();
+    (async () => {
+      try {
+        const result = await getChapaWithdrawalStatus(txRef);
+        state.paymentBusy = false;
+        state.paymentPendingTxRef = result.intent.status === 'pending' ? txRef : '';
+        state.paymentNotice = result.intent.status === 'success'
+          ? 'Chapa test transfer verified. The fake Rovva wallet was updated; no real payout occurred.'
+          : result.intent.status === 'failed'
+            ? 'Chapa test transfer failed. The reserved fake-wallet amount has been released.'
+            : 'Chapa still reports this test transfer as pending. The amount remains reserved in your fake wallet.';
+        await loadBackendAccount();
+      } catch (error) {
+        state.paymentBusy = false;
+        state.paymentError = error.message || 'Could not check Chapa transfer status.';
+        render();
+      }
+    })();
+    return;
+  }
   if (event.target.closest('[data-review-bet]')) {
     if (!state.selected.length) { showToast('Choose an outcome before placing your demo bet.'); return; }
     if (state.user && Number(state.user.balance) <= 0) {
       state.paymentModalOpen = true;
+      state.paymentMode = 'deposit';
+      state.paymentAmount = '';
+      state.paymentError = '';
+      state.paymentNotice = '';
       state.accountMenuOpen = false;
       render();
       return;
@@ -4862,8 +5154,12 @@ app.addEventListener('click', async (event) => {
     } else if (sameSelection) {
       state.focusedMarket = { eventId: match.id, outcome, marketId, selectionId };
     } else {
-      if (!state.selected.length) state.stake = 0;
-      state.selected = [...state.selected, picked];
+      // The demo sportsbook supports singles only. A new pick replaces the
+      // pending slip so opposite outcomes or selections from another match
+      // cannot be submitted as one stacked ticket. After placement, users
+      // can return and place the next single separately.
+      if (!state.selected.length || state.selected.length > 1) state.stake = 0;
+      state.selected = [picked];
       state.focusedMarket = { eventId: match.id, outcome, marketId, selectionId };
     }
     if (isMobile) state.mobileSlipOpen = Boolean(state.selected.length);
@@ -5496,7 +5792,17 @@ app.addEventListener('click', async (event) => {
 
 });
 
-app.addEventListener('change', (event) => {
+app.addEventListener('change', async (event) => {
+  if (event.target.matches('[data-replay-time]')) {
+    if (replayBusy || state.betSubmitting) return;
+    replayBusy = true;
+    try {
+      replayInfo = await controlReplay({ action: 'seek', timeMs: Number(event.target.value) });
+      await loadBackendEvents();
+    } catch (error) { showToast(error.message); }
+    finally { replayBusy = false; render(); }
+    return;
+  }
   if (event.target.matches('[data-language]')) {
     state.locale = event.target.value;
     localStorage.setItem('rovva-locale', state.locale);
@@ -5514,6 +5820,14 @@ function sendTypingPing(eventId) {
 }
 
 app.addEventListener('input', (event) => {
+  if (event.target.matches?.('[data-payment-amount]')) {
+    state.paymentAmount = event.target.value;
+    state.paymentError = '';
+  }
+  if (event.target.matches?.('[data-replay-time]')) {
+    const output = event.target.closest('.replay-timeline-control')?.querySelector('[data-replay-time-output]');
+    if (output) output.textContent = replayTimeLabel(event.target.value);
+  }
   if (event.target.matches?.('[data-match-chat-form] input[name="message"]')) sendTypingPing(event.target.closest('[data-match-chat-form]')?.dataset.eventId);
   if (event.target.matches('[data-stake]')) {
     state.stake = Math.max(0, Number(event.target.value) || 0);

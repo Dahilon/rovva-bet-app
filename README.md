@@ -25,7 +25,7 @@ npm install
 npm run dev
 ```
 
-Then open the local URL shown by Vite. Build a production bundle with `npm run build`.
+Wait for the runner to print **Rovva is ready**, then open `http://127.0.0.1:5173/`. It pins the frontend to port 5173, points it explicitly at the API on port 8787, checks API health, and restarts a failed backend without taking Vite down. Build a production bundle with `npm run build`.
 
 Run the automated domain and API tests with:
 

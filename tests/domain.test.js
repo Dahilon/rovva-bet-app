@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMoney, fromMinorUnits, toMinorUnits } from '../src/domain/money.js';
+import { addMoney, fromMinorUnits, formatMoneyAmount, toMinorUnits } from '../src/domain/money.js';
 import { canTransitionBet, transitionBet } from '../src/domain/betStateMachine.js';
 import { calculatePotentialReturn, createBet, validateStake } from '../src/domain/bets.js';
 import { reconcileLedger } from '../src/domain/ledger.js';
@@ -8,6 +8,7 @@ import { createSimulationClock } from '../src/domain/simulationClock.js';
 import { correctSettlement, settleBet } from '../src/domain/settlements.js';
 import { placeBet } from '../src/application/placeBet.js';
 import { settleBetApplication } from '../src/application/settleBet.js';
+import { singlePendingSelection } from '../src/domain/ticket.js';
 
 const selection = { eventId: 'demo-event', outcome: 'home', odds: 2.1, home: 'Home', away: 'Away' };
 const idFactory = (() => { let count = 0; return (prefix) => `${prefix}-${++count}`; })();
@@ -16,6 +17,21 @@ test('money uses integer minor units', () => {
   assert.equal(toMinorUnits(10.25), 1025);
   assert.equal(fromMinorUnits(1025), 10.25);
   assert.equal(addMoney(100, -25, 5), 80);
+});
+
+test('money amount formatting is safe for ticket totals', () => {
+  assert.equal(formatMoneyAmount(1020), '1,020.00');
+  assert.equal(formatMoneyAmount(12.5), '12.50');
+  assert.equal(formatMoneyAmount(Number.NaN), '0.00');
+});
+
+test('bet slip keeps only the newest pending selection', () => {
+  const earlier = { eventId: 'first', outcome: 'home' };
+  const latest = { eventId: 'second', outcome: 'draw' };
+  assert.deepEqual(singlePendingSelection([]), []);
+  assert.deepEqual(singlePendingSelection([earlier]), [earlier]);
+  assert.deepEqual(singlePendingSelection([earlier, latest]), [latest]);
+  assert.deepEqual(singlePendingSelection(null), []);
 });
 
 test('stake and potential return validation is deterministic', () => {

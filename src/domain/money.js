@@ -33,3 +33,9 @@ export function multiplyMoney(amountMinor, multiplier) {
 export function formatMinorUnits(amountMinor, currency = 'ETB') {
   return `${currency} ${fromMinorUnits(amountMinor).toFixed(2)}`;
 }
+
+export function formatMoneyAmount(amount, locale = 'en-US') {
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return '0.00';
+  return value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}

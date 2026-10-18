@@ -1,5 +1,9 @@
 # Product and Engineering Context
 
+For the current chronological developer-API, supplier-sandbox, and Ethiopia real-money gate plan, read [ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md](ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md). It specifies the next coding task and separates fake-money work from unverified launch dependencies.
+
+For the next financial-control task, use [WALLET_AND_BET_AUDITABILITY_PLAN.md](WALLET_AND_BET_AUDITABILITY_PLAN.md). It defines the audit-first scope, user-scoped wallet and bet records, lifecycle invariants, UI consistency, reconciliation, and fake-money-only exit criteria, with Kenya as a systems reference and Ethiopia-specific requirements kept as open legal gates.
+
 Read [CURRENT_STATE_AND_RECOVERY_PLAN.md](CURRENT_STATE_AND_RECOVERY_PLAN.md) for the 4 October code-and-test audit, current verification failure, concrete integration gaps, and prioritized repairs. Its fresh test results take precedence over older completion claims; it supplements the build/own/buy strategy below.
 
 Read [IMPLEMENTATION_TIMELINE.md](IMPLEMENTATION_TIMELINE.md) first for dated,

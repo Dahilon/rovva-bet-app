@@ -47,6 +47,9 @@ async function request(path, options = {}) {
 }
 
 export const apiBaseUrl = API_BASE_URL;
+export const listSimulatedPayments = () => request('/api/wallet/simulation/payments');
+export const createSimulatedPayment = body => request('/api/wallet/simulation/payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const resolveSimulatedPayment = (id, outcome) => request(`/api/wallet/simulation/payments/${encodeURIComponent(id)}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome }) });
 
 export const getReplay = () => request('/api/replay');
 export const controlReplay = body => request('/api/replay/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

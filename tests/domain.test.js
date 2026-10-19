@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMoney, fromMinorUnits, formatMoneyAmount, toMinorUnits } from '../src/domain/money.js';
+import { addMoney, fixedMoneyInput, fromMinorUnits, formatMoneyAmount, normalizeMoneyInput, toMinorUnits } from '../src/domain/money.js';
 import { canTransitionBet, transitionBet } from '../src/domain/betStateMachine.js';
 import { calculatePotentialReturn, createBet, validateStake } from '../src/domain/bets.js';
 import { reconcileLedger } from '../src/domain/ledger.js';
@@ -24,6 +24,16 @@ test('money amount formatting is safe for ticket totals', () => {
   assert.equal(formatMoneyAmount(1020), '1,020.00');
   assert.equal(formatMoneyAmount(12.5), '12.50');
   assert.equal(formatMoneyAmount(Number.NaN), '0.00');
+});
+
+test('money inputs are limited to two decimal places and normalize to fixed cents on blur', () => {
+  assert.equal(normalizeMoneyInput('12.345'), '12.34');
+  assert.equal(normalizeMoneyInput('12..3x4'), '12.34');
+  assert.equal(normalizeMoneyInput('ETB 7'), '7');
+  assert.equal(fixedMoneyInput('12'), '12.00');
+  assert.equal(fixedMoneyInput('12.5'), '12.50');
+  assert.equal(fixedMoneyInput('12.'), '12.00');
+  assert.equal(fixedMoneyInput(''), '');
 });
 
 test('bet slip keeps only the newest pending selection', () => {

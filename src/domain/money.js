@@ -39,3 +39,21 @@ export function formatMoneyAmount(amount, locale = 'en-US') {
   if (!Number.isFinite(value)) return '0.00';
   return value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+// Keep money fields easy to edit while preventing precision that the ETB
+// ledger (integer cents) cannot represent.
+export function normalizeMoneyInput(value) {
+  const input = String(value ?? '').replace(/[^\d.]/g, '');
+  const decimalIndex = input.indexOf('.');
+  if (decimalIndex < 0) return input;
+  const whole = input.slice(0, decimalIndex);
+  const fraction = input.slice(decimalIndex + 1).replaceAll('.', '').slice(0, 2);
+  return `${whole}.${fraction}`;
+}
+
+export function fixedMoneyInput(value) {
+  const normalized = normalizeMoneyInput(value);
+  if (!normalized || normalized === '.') return '';
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount.toFixed(2) : '';
+}

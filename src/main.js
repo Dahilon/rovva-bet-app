@@ -1,10 +1,12 @@
 import './style.css';
+import { assertReviewedQuote } from './domain/quoteConsent.js';
+import { paymentSimulationEnabled, simulationModal, installPaymentSimulation } from './paymentSimulation.js';
 import { getReplay, controlReplay, apiBaseUrl, getOrCreateDevelopmentUserId, setDevelopmentUserId } from './api/client.js';
 import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js';
-import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat, createChapaDeposit, getChapaDepositStatus, getChapaBanks, createChapaTestWithdrawal, getChapaWithdrawalStatus } from './api/client.js';
+import { getChatPreviews, getRecentBets, getMatchChat, getSquadChatPage, pingMatchChatTyping, postMatchChat, createChapaDeposit, getChapaDepositStatus, getChapaBanks, createChapaTestWithdrawal, getChapaWithdrawalStatus, listSimulatedPayments } from './api/client.js';
 import { eventMarketSelectionState } from './domain/eventMarket.js';
 import { formatMatchScore } from './domain/scoreDisplay.js';
 import { walletTransactionStatus } from './domain/walletTransaction.js';
@@ -13,10 +15,11 @@ import tradeCoin from './assets/trade.webp';
 import { createQuote, getBets, getEvent, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend, getSquads, getSquadChat, getSquadMembers, getSquadPositions, postSquadChat, shareSquadPosition, createSquad as createSquadWithBackend, createSquadInvite as createSquadInviteWithBackend, joinSquad as joinSquadWithBackend } from './api/client.js';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
 import { translate } from './i18n.js';
-import { fromMinorUnits } from './domain/money.js';
+import { fixedMoneyInput, fromMinorUnits, normalizeMoneyInput } from './domain/money.js';
 import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, supabaseConfigured } from './auth/supabase.js';
 
 const app = document.querySelector('#app');
+installPaymentSimulation(app, { render: () => render(), refreshAccount: () => loadBackendAccount() });
 let replayInfo = null;
 let replayBusy = false;
 app.addEventListener('error', event => {
@@ -246,6 +249,7 @@ const state = {
   paymentMode: 'deposit',
   paymentMethod: 'telebirr',
   paymentAmount: '',
+  paymentPhone: '',
   paymentNotice: '',
   paymentError: '',
   paymentBusy: false,
@@ -547,7 +551,7 @@ function mapBackendLedgerEntry(entry) {
     processedAt: entry.createdAt || entry.created_at,
     fee: 0,
     status: entry.type === 'withdrawal_pending' ? 'pending' : 'completed',
-    method: ['deposit', 'withdrawal'].includes(type) ? 'Chapa test mode' : 'Rovva wallet',
+    method: entry.description?.startsWith('Internal simulated') ? 'Internal simulation' : ['deposit', 'withdrawal'].includes(type) ? 'Chapa test mode' : 'Rovva wallet',
     providerReference: entry.betId || entry.id,
     label: entry.description || (type === 'bet_stake' ? 'Bet stake' : type === 'winnings' ? 'Bet winnings' : 'Wallet adjustment'),
   };
@@ -568,10 +572,16 @@ async function loadBackendAccount() {
   state.accountStatus = 'loading';
   state.accountError = '';
   try {
-    const [wallet, bets, ledger] = await Promise.all([getWallet(), getBets(), getLedger()]);
+    const [wallet, bets, ledger, simulation] = await Promise.all([getWallet(), getBets(), getLedger(), paymentSimulationEnabled ? listSimulatedPayments() : Promise.resolve({ payments: [] })]);
     state.accountWallet = wallet;
     state.bets = bets.map(mapBackendBet);
-    state.transactions = ledger.map(mapBackendLedgerEntry);
+    const postedTransactions = ledger.map(mapBackendLedgerEntry);
+    const unpostedSimulatedDeposits = simulation.payments.filter(payment => payment.kind === 'deposit' && ['pending', 'failed', 'cancelled', 'expired', 'reconciliation_required'].includes(payment.state)).map(payment => ({
+      id: payment.id, type: 'deposit', amount: 0, requestedAmount: Number(payment.amountMinor) / 100, amountMinor: Number(payment.amountMinor),
+      createdAt: payment.createdAt, transactionState: payment.state, status: payment.state === 'reconciliation_required' ? 'reconciliation_required' : payment.state,
+      method: 'Internal simulation', providerReference: payment.id, fee: 0, label: 'Simulated deposit · no balance change', unpostedSimulation: true,
+    }));
+    state.transactions = [...postedTransactions, ...unpostedSimulatedDeposits].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     if (state.user) state.user.balance = Number(wallet.balance);
     state.accountStatus = 'ready';
     const returnedTxRef = new URLSearchParams(location.search).get('chapa_tx_ref');
@@ -991,21 +1001,28 @@ function ticketPriceUpdateNotice() {
 }
 
 async function requestBetQuote(selection) {
+  const reviewed = { ...selection };
+  const reviewedStake = state.stake;
+  const reviewedUser = state.user;
   const match = eventById(selection.eventId);
   const displayedSelection = selectionLabelFor(selection) || (selection.outcome === 'home' ? selection.home || match?.home
     : selection.outcome === 'away' ? selection.away || match?.away : t('Draw'));
   const quote = await createQuote({ eventId: selection.eventId, outcome: selection.outcome, marketId: selection.marketId, selectionId: selection.selectionId,
     clientAttemptId: state.betIdempotencyKey || null, displayedSelection, displayedOdds: selection.odds });
-  if (Number(quote.odds) !== Number(selection.odds)) {
-    selection.previousOdds = selection.odds;
-    selection.odds = String(quote.odds);
-    selection.priceUpdated = true;
-    persistTicket();
-    // The quote we just received is the fresh executable price. Previously we
-    // discarded it and forced another click, which could loop forever when a
-    // feed moved again before the second attempt.
-    showToast(`Price updated to ${Number(quote.odds).toFixed(2)}x. Placing at the current price.`);
-    render();
+  if (state.user !== reviewedUser || state.stake !== reviewedStake
+    || state.selected.at(-1) !== selection || Number(selection.odds) !== Number(reviewed.odds)) {
+    throw new Error('Your slip changed while checking the price. Review it and confirm again.');
+  }
+  try {
+    assertReviewedQuote(quote, reviewed);
+  } catch (error) {
+    if (error.code === 'PRICE_REVIEW_REQUIRED') {
+      selection.previousOdds = reviewed.odds;
+      selection.odds = error.offeredOdds;
+      selection.priceUpdated = true;
+      persistTicket();
+    }
+    throw error;
   }
   delete selection.priceUpdated;
   delete selection.previousOdds;
@@ -1447,7 +1464,7 @@ function profileChartTemplate(analytics) {
 function headerTemplate() {
   const accountActions = state.user
     ? `<a class="account-summary portfolio-summary" href="/my-bets" data-link><small>Portfolio</small><strong>${currency(Number(state.user.balance) + demoOpenBetsValue())}</strong></a>
-       <a class="account-summary balance" href="/wallet" data-link><small>Cash</small><strong>${currency(state.user.balance)}</strong></a>
+       <a class="account-summary balance" href="/my-bets?tab=wallet" data-link><small>Cash</small><strong>${currency(state.user.balance)}</strong></a>
        <button class="deposit-button" type="button" data-demo-deposit>Deposit</button>
        <button class="notification-button" type="button" data-notifications-toggle aria-expanded="${state.notificationsOpen}" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button>
        ${state.notificationsOpen ? notificationsMenuTemplate() : ''}
@@ -1517,8 +1534,7 @@ function accountMenuTemplate() {
   }
   return `<div class="account-menu" role="menu">
     <a class="account-menu-user" href="/profile" data-link role="menuitem"><span class="${userAvatarGradientClass()}">${escapeHtml(state.user.name.charAt(0))}</span><div><strong>${escapeHtml(state.user.name)}</strong><small>${state.user.id?.startsWith('dev:') ? 'Development account · fake ETB' : currency(state.user.balance)}</small></div><i>›</i></a>
-    <a href="/my-bets" data-link role="menuitem"><span>◎</span><b>My Bets</b></a>
-    <a href="/wallet" data-link role="menuitem"><span>◫</span><b>Wallet</b><em>${currency(state.user.balance)}</em></a>
+    <a href="/my-bets" data-link role="menuitem"><span>◎</span><b>Portfolio</b></a>
     <div class="settings-divider"></div>
     <button type="button" data-settings-odds role="menuitem"><span>☷</span><b>Odds format</b><em>Decimal ›</em></button>
     <button type="button" data-settings-theme role="menuitem"><span>◐</span><b>Theme</b><em>${state.theme === 'light' ? t('Light') : t('Dark')} ›</em></button>
@@ -1533,31 +1549,29 @@ function accountMenuTemplate() {
 
 function paymentModalTemplate() {
   if (!state.paymentModalOpen) return '';
+  if (paymentSimulationEnabled) return simulationModal(state.paymentMode);
   const withdrawing = state.paymentMode === 'withdrawal';
   const amount = Number(state.paymentAmount);
+  const quickAmounts = [50, 100, 250, 500];
   return `<div class="payment-modal-overlay" data-payment-overlay>
     <section class="payment-modal" role="dialog" aria-modal="true" aria-labelledby="payment-modal-title">
       <header><h2 id="payment-modal-title">${withdrawing ? 'Withdraw' : 'Deposit'}</h2><button type="button" data-payment-close aria-label="Close payments">×</button></header>
-      <p>${withdrawing ? 'Submit a test payout request through Chapa. It may remain pending until Chapa reports its final status.' : 'Chapa hosted checkout will show the available test payment methods.'}</p>
-      <div class="payment-mode-switch" role="tablist" aria-label="Wallet action">
-        <button type="button" role="tab" aria-selected="${!withdrawing}" class="${!withdrawing ? 'selected' : ''}" data-payment-mode="deposit">Deposit</button>
-        <button type="button" role="tab" aria-selected="${withdrawing}" class="${withdrawing ? 'selected' : ''}" data-payment-mode="withdrawal">Withdraw</button>
-      </div>
       ${state.paymentNotice ? `<div class="payment-provider-notice" role="status" aria-live="polite"><strong>Chapa test result</strong><span>${escapeHtml(state.paymentNotice)}</span>${state.paymentPendingTxRef ? '<button type="button" data-payment-check-status>Check transfer status</button>' : ''}<button type="button" data-payment-reset>Back to ${withdrawing ? 'withdrawal' : 'deposit'} details</button></div>` : `
-        <label class="payment-amount-label" for="payment-amount">${withdrawing ? 'Withdrawal amount' : 'Deposit amount'} <span>ETB</span></label>
-        <div class="payment-amount-field"><span>ETB</span><input id="payment-amount" data-payment-amount type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" value="${escapeHtml(state.paymentAmount)}" aria-describedby="payment-amount-hint"></div>
-        <small class="payment-amount-hint" id="payment-amount-hint">Test mode only · ETB ${amount > 0 ? amount.toFixed(2) : '—'} affects the fake Rovva wallet only after provider verification.</small>
-        ${!withdrawing ? '<label class="payment-phone-field">Ethiopian mobile number<input data-payment-phone type="tel" inputmode="tel" autocomplete="tel" maxlength="14" placeholder="09xxxxxxxx or 07xxxxxxxx" aria-describedby="payment-phone-hint"></label><small class="payment-amount-hint" id="payment-phone-hint">Chapa requires a phone number for high-risk merchant categories. Use a Chapa test number.</small>' : ''}
+        <label class="payment-amount-label" for="payment-amount">${withdrawing ? 'Withdrawal amount' : 'Deposit amount'}</label>
+        <div class="payment-amount-focus"><span>ETB</span><input id="payment-amount" data-payment-amount type="text" maxlength="10" inputmode="decimal" autocomplete="off" placeholder="0" value="${escapeHtml(state.paymentAmount)}" aria-describedby="payment-amount-hint"></div>
+        <small class="payment-amount-hint" id="payment-amount-hint">ETB 1–1,000,000${withdrawing ? ' · Available balance checked before payout' : ' · Balance updates after Chapa confirms'}</small>
+        <div class="payment-quick-amounts" aria-label="Add to amount">${quickAmounts.map((quickAmount) => `<button type="button" data-payment-amount-preset="${quickAmount}">+ETB ${quickAmount}</button>`).join('')}</div>
+        ${!withdrawing ? `<label class="payment-phone-field" for="payment-phone">Mobile number<div class="payment-phone-input"><span aria-hidden="true">🇪🇹 +251</span><input id="payment-phone" data-payment-phone type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="9xxxxxxxx or 7xxxxxxxx" value="${escapeHtml(state.paymentPhone)}" aria-describedby="payment-phone-hint"></div></label><small class="payment-phone-hint" id="payment-phone-hint">Use a Chapa test number.</small>` : ''}
         ${withdrawing ? `<div class="payment-payout-fields">
           <label>Bank or wallet<select data-payment-bank-slug><option value="">Choose a test destination</option>${state.chapaBanks.map((bank) => `<option value="${escapeHtml(bank.id)}">${escapeHtml(bank.name)}</option>`).join('')}</select></label>
           <label>Account holder name<input data-payment-account-name type="text" autocomplete="off" maxlength="120" placeholder="Test account name"></label>
           <label>Account number<input data-payment-account-number type="text" inputmode="numeric" autocomplete="off" maxlength="40" placeholder="Sandbox account number"></label>
-          <small>Use Chapa-approved test recipient details only. A pending payout reserves this fake-wallet amount until Chapa confirms success or failure; a confirmed failure releases it. Account number is not stored by Rovva.</small>
-        </div>` : `<div class="payment-checkout-note"><strong>Secure hosted checkout</strong><span>Card and supported local methods are selected on Chapa. Rovva will verify the transaction server-side before crediting the demo wallet.</span></div>`}
+          <small>Pending payouts remain reserved until Chapa confirms the result. Account number is not stored.</small>
+        </div>` : ''}
         ${state.paymentError ? `<p class="payment-form-error" role="alert">${escapeHtml(state.paymentError)}</p>` : ''}
-        <button class="payment-continue" type="button" data-payment-continue ${state.paymentBusy ? 'disabled' : ''}>${state.paymentBusy ? 'Connecting to Chapa…' : `${withdrawing ? 'Request test payout' : 'Continue to Chapa'}${amount > 0 ? ` · ETB ${amount.toFixed(2)}` : ''}`}</button>
+        <button class="payment-continue" type="button" data-payment-continue ${state.paymentBusy ? 'disabled' : ''}><span data-payment-submit-label>${state.paymentBusy ? 'Connecting…' : `${withdrawing ? 'Request payout' : 'Continue to Chapa'}${amount > 0 ? ` · ETB ${amount.toFixed(2)}` : ''}`}</span></button>
       `}
-      <small>Chapa test mode only. No real funds or real-money wagering. Real payments remain disabled pending legal, provider, and account approval.</small>
+      <small>Test mode · no real money moves.</small>
     </section>
   </div>`;
 }
@@ -3001,51 +3015,40 @@ function authTemplate(kind) {
   return `<main id="main-content" class="shell-width simple-page auth-page"><section><span>Rovva demo</span><h1>${t(signup ? 'Sign up' : 'Log in')}</h1><p>${hasSavedBet ? 'Your bet slip and stake are saved. Continue to return to the same bet.' : 'Use Google, Apple or an Ethiopian phone number to enter the fake-money simulation.'}</p><button class="auth-page-open" type="button" data-auth-open="${signup ? 'signup' : 'login'}">Continue to Rovva</button><a href="${escapeHtml(returnTo)}" data-link>${hasSavedBet ? '← Back to bet' : t('Back to home')}</a></section></main>`;
 }
 
+function walletActivityTabTemplate() {
+  const ledger = ledgerTransactions();
+  const filteredTransactions = ledger.filter((transaction) => state.transactionFilter === 'all' || transactionPresentation(transaction).group === state.transactionFilter);
+  const filters = [['all', 'All'], ['deposits', 'Deposits'], ['withdrawals', 'Withdrawals'], ['bets', 'Bets'], ['winnings', 'Winnings'], ['refunds', 'Refunds']];
+  const transactions = filteredTransactions.length
+    ? `<div class="transaction-list">${filteredTransactions.map((transaction) => {
+        const presentation = transactionPresentation(transaction);
+        const [statusClass, statusLabel] = walletTransactionStatus(transaction);
+        return `<button class="wallet-transaction" type="button" data-transaction-detail="${escapeHtml(transaction.id)}">
+          <span class="transaction-icon ${presentation.tone}">${presentation.icon}</span>
+          <span class="transaction-copy"><strong>${escapeHtml(presentation.title)}</strong><small>${escapeHtml(formatTimestamp(transaction.createdAt))} · ${escapeHtml(transaction.id)}</small></span>
+          <span class="transaction-status ${statusClass}">${escapeHtml(statusLabel)}</span>
+          <span class="transaction-amount ${presentation.tone}"><strong>${transaction.unpostedSimulation ? `${currency(transaction.requestedAmount)} requested` : `${Number(transaction.amount) >= 0 ? '+' : '−'}${currency(Math.abs(transaction.amount))}`}</strong><small>${transaction.unpostedSimulation ? 'No balance change' : `Balance ${currency(transaction.closingBalance)}`}</small></span>
+          <i aria-hidden="true">›</i>
+        </button>`;
+      }).join('')}</div>`
+    : `<div class="wallet-empty"><strong>No ${state.transactionFilter === 'all' ? '' : state.transactionFilter} transactions</strong><p>Wallet movements will appear here with a complete receipt.</p></div>`;
+  return `<section class="wallet-integrated-view" aria-label="Wallet activity">
+    <header class="wallet-ledger-head"><div><h2>Wallet activity</h2><p>${filteredTransactions.length} ${state.transactionFilter === 'all' ? 'financial records' : `${state.transactionFilter} records`} · newest first</p></div><button type="button" data-download-statement>Download statement</button></header>
+    <nav class="wallet-filters" aria-label="Wallet activity categories">${filters.map(([value, label]) => `<button class="${state.transactionFilter === value ? 'active' : ''}" type="button" data-wallet-filter="${value}" aria-pressed="${state.transactionFilter === value}">${label}</button>`).join('')}</nav>
+    ${transactions}
+    <p class="wallet-demo-note"><span>● Demo mode</span> Local synthetic records only. No real funds moved.</p>
+  </section>`;
+}
+
 function protectedAccountTemplate(type) {
   const titles = { '/wallet': 'Wallet', '/my-bets': 'My Bets', '/profile': 'Profile' };
   const title = titles[type] || 'Account';
   if (!state.user) {
     return `<main id="main-content" class="shell-width simple-page protected-page"><section><span>Rovva account</span><h1>${title}</h1><p>Sign in to access your fake-money ${title.toLowerCase()}.</p><button type="button" data-auth-open="login">Sign in to continue</button></section></main>`;
   }
-  if (type === '/wallet') {
-    const ledger = ledgerTransactions();
-    const filteredTransactions = ledger.filter((transaction) => state.transactionFilter === 'all' || transactionPresentation(transaction).group === state.transactionFilter);
-    const metrics = walletMetrics();
-    const filters = [['all', 'All'], ['deposits', 'Deposits'], ['withdrawals', 'Withdrawals'], ['bets', 'Bets'], ['winnings', 'Winnings'], ['refunds', 'Refunds']];
-    const transactions = filteredTransactions.length
-      ? `<div class="transaction-list">${filteredTransactions.map((transaction) => {
-          const presentation = transactionPresentation(transaction);
-          const [statusClass, statusLabel] = walletTransactionStatus(transaction);
-          return `<button class="wallet-transaction" type="button" data-transaction-detail="${escapeHtml(transaction.id)}">
-            <span class="transaction-icon ${presentation.tone}">${presentation.icon}</span>
-            <span class="transaction-copy"><strong>${escapeHtml(presentation.title)}</strong><small>${escapeHtml(formatTimestamp(transaction.createdAt))} · ${escapeHtml(transaction.id)}</small></span>
-            <span class="transaction-status ${statusClass}">${escapeHtml(statusLabel)}</span>
-            <span class="transaction-amount ${presentation.tone}"><strong>${Number(transaction.amount) >= 0 ? '+' : '−'}${currency(Math.abs(transaction.amount))}</strong><small>Balance ${currency(transaction.closingBalance)}</small></span>
-            <i aria-hidden="true">›</i>
-          </button>`;
-        }).join('')}</div>`
-      : `<div class="wallet-empty"><strong>No ${state.transactionFilter === 'all' ? '' : state.transactionFilter} transactions</strong><p>Activity in this category will appear here with a complete receipt.</p></div>`;
-    return `<main id="main-content" class="shell-width simple-page account-page wallet-page">
-      <section class="account-page-head wallet-page-head"><div><span>Fake ETB wallet</span><h1>Wallet</h1><p>Track every demo deposit, withdrawal and bet movement from one auditable history.</p></div><div class="wallet-actions"><button type="button" data-demo-withdraw>Withdraw</button><button type="button" data-demo-deposit>Deposit</button></div></section>
-      <section class="wallet-overview-grid">
-        <article class="wallet-balance-card"><small>Available balance</small><strong>${currency(state.user.balance)}</strong><span>${walletHoldNote(state.accountWallet)}</span></article>
-        <div class="wallet-metric-grid">
-          <article><small>Open bets</small><strong>${currency(demoOpenBetsValue())}</strong><span>${state.bets.filter((bet) => ['pending', 'open', 'live'].includes(bet.status)).length} active</span></article>
-          <article><small>Pending withdrawals</small><strong>${currency(metrics.pendingWithdrawals)}</strong><span>Nothing awaiting review</span></article>
-          <article><small>Net deposits</small><strong>${metrics.netDeposits >= 0 ? '' : '−'}${currency(Math.abs(metrics.netDeposits))}</strong><span>Deposits minus withdrawals</span></article>
-          <article><small>Betting P/L</small><strong class="${metrics.bettingProfit >= 0 ? 'positive' : 'negative'}">${metrics.bettingProfit >= 0 ? '+' : '−'}${currency(Math.abs(metrics.bettingProfit))}</strong><span>Settled and open activity</span></article>
-        </div>
-      </section>
-      <section class="wallet-ledger">
-        <header class="wallet-ledger-head"><div><h2>Transaction history</h2><p>${ledger.length} ledger records · newest first</p></div><button type="button" data-download-statement>Download statement</button></header>
-        <nav class="wallet-filters" aria-label="Transaction categories">${filters.map(([value, label]) => `<button class="${state.transactionFilter === value ? 'active' : ''}" type="button" data-wallet-filter="${value}">${label}</button>`).join('')}</nav>
-        ${transactions}
-        <footer><span>● Demo mode</span> Local synthetic records only. No real funds moved.</footer>
-      </section>
-    </main>`;
-  }
   if (type === '/my-bets') {
-    const tabBets = state.bets.filter((bet) => state.betTab === 'open' ? ['open', 'live', 'under_review'].includes(bet.status) : state.betTab === 'orders' ? ['pending'].includes(bet.status) : ['won', 'lost', 'void', 'cashed_out'].includes(bet.status));
+    const walletTab = state.betTab === 'wallet';
+    const tabBets = walletTab ? [] : state.bets.filter((bet) => state.betTab === 'open' ? ['open', 'live', 'under_review'].includes(bet.status) : state.betTab === 'orders' ? ['pending'].includes(bet.status) : ['won', 'lost', 'void', 'cashed_out'].includes(bet.status));
     const historyFiltered = state.betTab === 'settled' && state.betHistoryFilter !== 'all'
       ? tabBets.filter((bet) => bet.status === state.betHistoryFilter)
       : tabBets;
@@ -3102,8 +3105,8 @@ function protectedAccountTemplate(type) {
         <section class="bets-safety-card"><span>DEMO ACCOUNT</span><h3>Play with clarity.</h3><p>No real money moves here. Every bet, settlement and wallet entry uses synthetic ETB.</p><a href="/responsible-play" data-link>Responsible play →</a></section>
       </aside>
       <section class="bets-portfolio-main">
-        <header class="bets-page-title"><span>Portfolio</span><h1>${currency(Number(state.user.balance) + demoOpenBetsValue())}</h1><p>${activeBets.length ? `${activeBets.length} active position${activeBets.length === 1 ? '' : 's'}` : 'No active positions'}</p><div class="bets-portfolio-metrics"><span><small>24hr</small><strong>${currency(0)}</strong></span><span><small>Cash</small><strong>${currency(state.user.balance)}</strong></span></div></header>
-        <header class="bets-mobile-summary">
+        ${!walletTab ? `<header class="bets-page-title"><span>Portfolio</span><h1>${currency(Number(state.user.balance) + demoOpenBetsValue())}</h1><p>${activeBets.length ? `${activeBets.length} active position${activeBets.length === 1 ? '' : 's'}` : 'No active positions'}</p><div class="bets-portfolio-metrics"><span><small>24hr</small><strong>${currency(0)}</strong></span><span><small>Cash</small><strong>${currency(state.user.balance)}</strong></span></div></header>` : ''}
+        ${!walletTab ? `<header class="bets-mobile-summary">
           <div class="bets-mobile-summary-top">
             <h1>Portfolio</h1>
             <div class="bets-filter-wrap">
@@ -3116,10 +3119,9 @@ function protectedAccountTemplate(type) {
           </div>
           <div class="bets-mobile-summary-stats"><div><small>Available balance</small><strong>${currency(state.user.balance)}</strong></div><div><small>Open stake</small><strong>${currency(openStake)}</strong></div></div>
         </header>
-        <section class="bets-summary" aria-label="Betting summary"><article><small>Open stake</small><strong>${currency(openStake)}</strong></article><article><small>Potential return</small><strong>${currency(potentialReturns)}</strong></article><article><small>Available balance</small><strong>${currency(state.user.balance)}</strong></article><article><small>Returned</small><strong>${currency(settledReturns)}</strong></article></section>
-        <nav class="bets-tabs" aria-label="Portfolio sections">${[['open', 'Positions'], ['orders', 'Orders'], ['settled', 'History']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}${tab === 'orders' ? `<span>${state.bets.filter((bet) => bet.status === 'pending').length}</span>` : ''}</button>`).join('')}</nav>
-        <div class="bets-desktop-view">${state.betTab === 'settled' ? historyDesktopTable : state.betTab === 'orders' ? ordersDesktopTable : desktopTable}</div>
-        <div class="bets-mobile-view">${mobileCards}</div>
+        <section class="bets-summary" aria-label="Betting summary"><article><small>Open stake</small><strong>${currency(openStake)}</strong></article><article><small>Potential return</small><strong>${currency(potentialReturns)}</strong></article><article><small>Available balance</small><strong>${currency(state.user.balance)}</strong></article><article><small>Returned</small><strong>${currency(settledReturns)}</strong></article></section>` : ''}
+        <nav class="bets-tabs" aria-label="Portfolio sections">${[['open', 'Positions'], ['orders', 'Orders'], ['settled', 'Bet history'], ['wallet', 'Wallet']].map(([tab, label]) => `<button class="${state.betTab === tab ? 'active' : ''}" type="button" data-bet-tab="${tab}">${label}${tab === 'orders' ? `<span>${state.bets.filter((bet) => bet.status === 'pending').length}</span>` : ''}</button>`).join('')}</nav>
+        ${walletTab ? walletActivityTabTemplate() : `<div class="bets-desktop-view">${state.betTab === 'settled' ? historyDesktopTable : state.betTab === 'orders' ? ordersDesktopTable : desktopTable}</div><div class="bets-mobile-view">${mobileCards}</div>`}
       </section>
     </main>`;
   }
@@ -3882,7 +3884,18 @@ function routeTemplate() {
   if (path === '/search') return searchTemplate();
   if (path.startsWith('/event/')) return eventTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/login' || path === '/signup') return authTemplate(path.slice(1));
-  if (['/wallet', '/my-bets', '/profile'].includes(path)) return protectedAccountTemplate(path);
+  if (path === '/wallet') {
+    state.betTab = 'wallet';
+    window.history.replaceState(null, '', '/my-bets?tab=wallet');
+    return protectedAccountTemplate('/my-bets');
+  }
+  if (path === '/my-bets') {
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    if (requestedTab === 'wallet') state.betTab = 'wallet';
+    else if (state.betTab === 'wallet') state.betTab = 'open';
+    return protectedAccountTemplate(path);
+  }
+  if (path === '/profile') return protectedAccountTemplate(path);
   if (path.startsWith('/social/group/')) {
     const parts = path.split('/').filter(Boolean);
     if (parts[3] === 'settings') return squadSettingsTemplate(decodeURIComponent(parts[2]));
@@ -4270,7 +4283,7 @@ function render(preserveScroll = true) {
     page = errorStateTemplate('This view is temporarily unavailable.', state.dataError);
   }
   app.setAttribute('aria-busy', state.dataStatus === 'loading' ? 'true' : 'false');
-  app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
+      app.innerHTML = `${!state.online ? '<div class="offline-banner" role="status" aria-live="polite">Offline · backend connection required</div>' : ''}${dataStateTemplate()}<a class="skip-link" href="#main-content">Skip to content</a>${headerTemplate()}${page}${footerTemplate()}${mobileNavTemplate()}${state.selected.length && window.matchMedia('(max-width: 700px)').matches ? mobileBetSlipTemplate() : ''}${state.toast ? `<div class="toast ${state.toastVariant === 'success' ? 'toast-success' : ''}" role="status">${state.toastVariant === 'success' ? '<span class="toast-icon" aria-hidden="true">✓</span>' : ''}<span>${escapeHtml(state.toast)}</span></div>` : ''}${authModalTemplate()}${betFlowModalTemplate()}${bettingExceptionModalTemplate()}${paymentModalTemplate()}${transactionReceiptTemplate()}${sportsFilterPanelTemplate()}${groupInviteOverlayTemplate()}${shareComposerTemplate()}${squadInviteTemplate()}${groupInviteSheetTemplate()}${positionSharingPickerTemplate()}${squadNameEditorTemplate()}`;
   const paymentModal = app.querySelector('.payment-modal-overlay');
   if (paymentModalAlreadyOpen && paymentModal) paymentModal.classList.add('payment-modal-overlay--stable');
   if (focusedPaymentSelector && paymentModal) {
@@ -4514,6 +4527,7 @@ app.addEventListener('click', async (event) => {
         state.paymentModalOpen = true;
         state.paymentMode = 'deposit';
         state.paymentAmount = '';
+        state.paymentPhone = '';
         state.paymentError = '';
         state.paymentNotice = '';
       } else if (exceptionId === 'minimum-stake') {
@@ -4646,6 +4660,7 @@ app.addEventListener('click', async (event) => {
     state.paymentModalOpen = true;
     state.paymentMode = 'deposit';
     state.paymentAmount = '';
+    state.paymentPhone = '';
     state.paymentError = '';
     state.paymentNotice = '';
     state.paymentPendingTxRef = '';
@@ -4662,7 +4677,7 @@ app.addEventListener('click', async (event) => {
     state.paymentPendingTxRef = '';
     state.accountMenuOpen = false;
     render();
-    if (!state.chapaBanks.length) getChapaBanks().then((banks) => { state.chapaBanks = banks; if (state.paymentModalOpen && state.paymentMode === 'withdrawal') render(); }).catch((error) => { state.paymentError = error.message || 'Could not load Chapa test banks.'; render(); });
+    if (!paymentSimulationEnabled && !state.chapaBanks.length) getChapaBanks().then((banks) => { state.chapaBanks = banks; if (state.paymentModalOpen && state.paymentMode === 'withdrawal') render(); }).catch((error) => { state.paymentError = error.message || 'Could not load Chapa test banks.'; render(); });
     return;
   }
   if (event.target.closest('[data-payment-close]') || event.target.matches('[data-payment-overlay]')) {
@@ -4676,18 +4691,22 @@ app.addEventListener('click', async (event) => {
     render();
     return;
   }
-  const paymentMode = event.target.closest('[data-payment-mode]');
-  if (paymentMode) {
-    state.paymentMode = paymentMode.dataset.paymentMode;
+  const paymentAmountPreset = event.target.closest('[data-payment-amount-preset]');
+  if (paymentAmountPreset) {
+    const currentAmount = Number(state.paymentAmount) || 0;
+    state.paymentAmount = Math.min(1_000_000, currentAmount + Number(paymentAmountPreset.dataset.paymentAmountPreset)).toFixed(2);
     state.paymentError = '';
-    state.paymentNotice = '';
-    render();
+    const amountInput = document.querySelector('[data-payment-amount]');
+    if (amountInput) amountInput.value = state.paymentAmount;
+    document.querySelector('.payment-form-error')?.remove();
+    const label = document.querySelector('[data-payment-submit-label]');
+    if (label) label.textContent = `${state.paymentMode === 'withdrawal' ? 'Request payout' : 'Continue to Chapa'} · ETB ${Number(state.paymentAmount).toFixed(2)}`;
     return;
   }
   if (event.target.closest('[data-payment-continue]')) {
     const amount = Number(document.querySelector('[data-payment-amount]')?.value);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      state.paymentError = 'Enter an amount greater than zero.';
+    if (!Number.isFinite(amount) || amount < 1 || amount > 1_000_000) {
+      state.paymentError = 'Enter an amount between ETB 1 and ETB 1,000,000.';
       render();
       return;
     }
@@ -4701,8 +4720,10 @@ app.addEventListener('click', async (event) => {
       render();
       return;
     }
-    if (!withdrawal && !/^0[79]\d{8}$/.test(phoneNumber.replace(/[\s-]/g, ''))) {
-      state.paymentError = 'Enter a valid 10-digit Ethiopian phone number starting with 09 or 07.';
+    const compactPhone = phoneNumber.replace(/[\s()-]/g, '');
+    const localPhone = /^[79]\d{8}$/.test(compactPhone) ? `0${compactPhone}` : compactPhone;
+    if (!withdrawal && !/^0[79]\d{8}$/.test(localPhone)) {
+      state.paymentError = 'Enter 9 digits after +251, or the full local number starting with 09 or 07.';
       render();
       return;
     }
@@ -4715,7 +4736,7 @@ app.addEventListener('click', async (event) => {
       try {
         const idempotencyKey = `chapa-${withdrawal ? 'withdrawal' : 'deposit'}-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`;
         if (!withdrawal) {
-          const payment = await createChapaDeposit({ amount, phoneNumber: phoneNumber.replace(/[\s-]/g, ''), idempotencyKey });
+          const payment = await createChapaDeposit({ amount, phoneNumber: localPhone, idempotencyKey });
           if (!payment.checkoutUrl) throw new Error('Chapa did not return a checkout link.');
           window.location.assign(payment.checkoutUrl);
           return;
@@ -4774,6 +4795,7 @@ app.addEventListener('click', async (event) => {
       state.paymentModalOpen = true;
       state.paymentMode = 'deposit';
       state.paymentAmount = '';
+      state.paymentPhone = '';
       state.paymentError = '';
       state.paymentNotice = '';
       state.accountMenuOpen = false;
@@ -4904,6 +4926,9 @@ app.addEventListener('click', async (event) => {
   const betTab = event.target.closest('[data-bet-tab]');
   if (betTab) {
     state.betTab = betTab.dataset.betTab;
+    const url = new URL('/my-bets', window.location.origin);
+    if (state.betTab === 'wallet') url.searchParams.set('tab', 'wallet');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}`);
     state.betFiltersOpen = false;
     render();
     return;
@@ -5142,8 +5167,9 @@ app.addEventListener('click', async (event) => {
       state.stake = 0;
       state.selected = [picked];
       state.focusedMarket = { eventId: match.id, outcome, marketId, selectionId };
+      state.mobileSlipOpen = isMobile;
       persistTicket();
-      navigate(`/event/${match.id}`);
+      navigate(`/event/${match.id}`, { keepMobileSlip: isMobile });
       return;
     }
     const existing = state.selected.findIndex((selection) => same(selection));
@@ -5822,9 +5848,17 @@ function sendTypingPing(eventId) {
 
 app.addEventListener('input', (event) => {
   if (event.target.matches?.('[data-payment-amount]')) {
-    state.paymentAmount = event.target.value;
+    const originalValue = event.target.value;
+    const cursor = event.target.selectionStart;
+    const normalized = normalizeMoneyInput(originalValue);
+    if (normalized !== originalValue) {
+      event.target.value = normalized;
+      if (cursor !== null) event.target.setSelectionRange(normalizeMoneyInput(originalValue.slice(0, cursor)).length, normalizeMoneyInput(originalValue.slice(0, cursor)).length);
+    }
+    state.paymentAmount = normalized;
     state.paymentError = '';
   }
+  if (event.target.matches?.('[data-payment-phone]')) state.paymentPhone = event.target.value;
   if (event.target.matches?.('[data-replay-time]')) {
     const output = event.target.closest('.replay-timeline-control')?.querySelector('[data-replay-time-output]');
     if (output) output.textContent = replayTimeLabel(event.target.value);
@@ -5860,6 +5894,13 @@ app.addEventListener('input', (event) => {
       row.hidden = query.length > 0 && !row.textContent.toLowerCase().includes(query);
     });
   }
+});
+
+app.addEventListener('focusout', (event) => {
+  if (!event.target.matches?.('[data-payment-amount]')) return;
+  const fixed = fixedMoneyInput(event.target.value);
+  event.target.value = fixed;
+  state.paymentAmount = fixed;
 });
 
 app.addEventListener('submit', (event) => {

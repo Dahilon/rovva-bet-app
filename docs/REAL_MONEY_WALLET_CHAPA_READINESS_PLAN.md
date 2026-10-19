@@ -1,5 +1,7 @@
 # Real-money wallet and Chapa readiness plan
 
+> Coordination update — 2026-10-18: use [BetConstruct / Rovva launch master plan](BETCONSTRUCT_ROVVA_LAUNCH_MASTER_PLAN.md) for the selected supplier, current work sequence and researched ELS reporting preparation. The assessment below is historical; Phase 1 identity and Phase 2 ledger work have advanced since it was written. See the Phase 2 implementation brief rather than rebuilding those components.
+
 Status: planning only. Rovva remains fake-money and test-mode-only. This document is the current implementation baseline as of 2026-10-15; older roadmap documents are historical context, not proof of current readiness.
 
 ## Executive assessment

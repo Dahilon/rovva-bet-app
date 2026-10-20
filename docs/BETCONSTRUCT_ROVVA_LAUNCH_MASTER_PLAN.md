@@ -1,5 +1,7 @@
 # Rovva launch master plan: BetConstruct, customer platform and regulatory readiness
 
+**Scope update, 19 October 2026:** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) supersedes the supplier selection, production wallet ownership and fixed build-order assumptions below. BetConstruct is a candidate. This document retains historical planning and evidence; task 1.7 is not the automatic next build.
+
 Date: 18 October 2026. Owner: Dahilon. Status: implementation roadmap, not certification or permission to launch.
 
 Latest delivery update: task 1.1 audit complete; task 1.2 [contract specification and protected-owner handoff](LAUNCH1_BET_CONTRACTS_V1.md) complete as design, not implementation. **Current next task is 1.3: quote freshness and explicit customer consent.** This update supersedes earlier next-task references below. No application or database changes were made in task 1.2.

@@ -153,6 +153,9 @@ img, svg { display:block; max-width:100%; }
 .skip-link { position:fixed; left:16px; top:-60px; z-index:200; padding:10px 14px; border-radius:8px; background:#fff; color:#10131a; }
 .skip-link:focus { top:12px; }
 .offline-banner { position:sticky; top:0; z-index:100; padding:7px; text-align:center; background:#6e5315; color:#fff; font-size:12px; }
+.bet-attempt-banner { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; padding:10px 16px; line-height:1.4; }
+.bet-attempt-banner button { min-height:36px; padding:6px 10px; border:1px solid currentColor; border-radius:8px; color:inherit; background:transparent; cursor:pointer; }
+.bet-attempt-banner button:disabled { opacity:.55; cursor:wait; }
 
 /* Header */
 .site-header { position:sticky; inset-block-start:0; z-index:50; height:var(--header-height); background:rgba(var(--surface-page-rgb),.9); border-bottom:1px solid rgba(var(--border-subtle-rgb),.58); backdrop-filter:blur(8px); transition:background .18s ease,backdrop-filter .18s ease; }

@@ -1,5 +1,7 @@
 # Phase 1 work plan: verify and complete Rovva's existing bet lifecycle
 
+**Scope update, 19 October 2026:** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) governs new work. The task sequence, selected-supplier wording and next-task marker below are historical; preserve implementation and test evidence separately.
+
 Prepared 18 October 2026. Status: **task 1.1 audit complete; task 1.2 contract specification complete; task 1.3 next**. Application fixes under this plan have not started. See the [route map, coverage and gap report](acceptance/LAUNCH1_BET_LIFECYCLE_REPORT.md) and [version 1 contracts and protected-owner handoff](LAUNCH1_BET_CONTRACTS_V1.md). This is numbered delivery Phase 1 / LAUNCH-1, not the older identity-isolation Phase 1.
 
 Parent: [numbered specification, 1.1–1.10](ROVVA_NUMBERED_DELIVERY_SPECIFICATION.md#1-verify-and-complete-the-existing-bet-lifecycle--launch-1). Strategy: [launch master plan](BETCONSTRUCT_ROVVA_LAUNCH_MASTER_PLAN.md). Prior evidence: [internal execution log](INTERNAL_BUILD_EXECUTION_PLAN.md).
@@ -101,6 +103,8 @@ Execute one numbered task at a time. Each starts by confirming existing behavior
 
 ### 1.3 Make quote, freshness and consent behavior predictable
 
+Implementation update, 18 October: the frontend exact-price gate now stops silent changed-price submission in both placement paths. See [task 1.3 evidence and remaining acceptance](acceptance/LAUNCH1_QUOTE_CONSENT_REPORT.md). Frontend tests 42/42 and targeted backend fixture checks 15/15 pass; full PostgreSQL/browser Q01–Q06 remain pending. Task 1.3 is not fully signed off.
+
 - **1.3.1:** Verify issuance, matching identity, expiry boundaries and the accepted-terms snapshot. Treat quote IDs as distinct from placement IDs.
 - **1.3.2:** Reproduce price movement before confirmation and after confirmation. Default to review/reoffer when terms change; any accept-better/all-changes option needs explicit supported policy and recorded consent.
 - **1.3.3:** Reproduce rapid quote changes without repeated silent submission or a lost stake. After a definite expiry/rejection, a reviewed reoffer may create a new attempt; after network ambiguity, recover the old attempt first.
@@ -108,6 +112,8 @@ Execute one numbered task at a time. Each starts by confirming existing behavior
 - **Exit:** Cases Q01–Q06 pass with no unwanted debit or silent term changes. Refreshing the UI never rewrites an accepted ticket.
 
 ### 1.4 Complete retry identity and recovery
+
+Implementation update, 18 October: account/API-scoped client persistence, exact-body retry, accepted-ticket recovery and a shared placement path are implemented. See [retry recovery evidence and protected-owner gap](acceptance/LAUNCH1_RETRY_RECOVERY_REPORT.md). Frontend 45/45 and focused backend 15/15 fixture checks pass. Durable declined-operation lookup and real PostgreSQL/process/browser acceptance remain pending; 1.4 is not fully signed off.
 
 - **1.4.1:** Reproduce committed-then-response-lost behavior in both placement handlers. Confirm whether key clearing/new quoting can create a duplicate or an unrecoverable conflict.
 - **1.4.2:** Keep an owner-scoped pending attempt and its exact original payload across retries/refresh. Clear it only on definitive resolution or a deliberate new intent. Never reuse another account's pending attempt.
@@ -117,6 +123,10 @@ Execute one numbered task at a time. Each starts by confirming existing behavior
 
 ### 1.5 Prove stake holds and concurrency
 
+Execution update, 19 October: real PostgreSQL task-owned tests now exist; [results and duplicate-response race reproduction/follow-up](acceptance/LAUNCH1_HOLDS_CONCURRENCY_REPORT.md). An earlier run failed HC03; after the parallel owner's operation-decision changes, three seven-group runs passed, including a deterministic regression. Generic lock-timeout error behavior and remaining acceptance cases are open. Task 1.5 is not signed off.
+
+Research expansion, 19 October: [stake holds and concurrency plan](LAUNCH1_HOLDS_CONCURRENCY_PLAN.md) maps existing implementations, primary-source guidance, HC01–HC12 cases, lock/retry review, evidence requirements and protected-owner boundaries. This is specification only; no fresh PostgreSQL results or 1.5 signoff.
+
 - **1.5.1:** Verify accepted ticket, available debit, held credit and audit record commit atomically. Roll back the whole attempted acceptance on a forced persistence failure.
 - **1.5.2:** Verify insufficient funds and definitive rejection cause no accepted ticket or stranded hold. The current local atomic flow does not need a pre-send reservation; provisional supplier holds await the signed wallet model.
 - **1.5.3:** Race distinct operations: two bets, bet/withdrawal, duplicate bet requests and withdrawal/result correction. Verify final amounts against valid serial outcomes, not a single assumed race winner.
@@ -124,6 +134,10 @@ Execute one numbered task at a time. Each starts by confirming existing behavior
 - **Exit:** Cases H01–H05 pass, including rebuild equality, no overspend, no orphan rows/holds and no unbounded deadlock/retry behavior.
 
 ### 1.6 Prove basic result processing and history
+
+Execution update, 19 October: [PostgreSQL settlement evidence and implementation follow-up](acceptance/LAUNCH1_SETTLEMENT_REPORT.md). Durable original receipts and duplicate/conflict handling are implemented after Dahilon transferred file-edit responsibility. Combined PostgreSQL regressions: 46 passed; separate holds: 7 passed; frontend: 49 passed/build passed. Includes actual settlement process restart. Browser verification and supplier/correction boundaries remain open; earlier failures are retained in the report.
+
+Research expansion, 19 October: [original settlement and history plan](LAUNCH1_SETTLEMENT_PLAN.md) details current code, source authority, duplicate/conflicting results, golden money cases, customer history, ownership and PostgreSQL acceptance. Research/design only; not new runtime evidence.
 
 - **1.6.1:** Build on the existing settlement application/store path with a trusted test result actor; normal accounts remain unable to choose a result. If a generic cross-user result path is required, specify stored-owner resolution for the backend owner.
 - **1.6.2:** Exercise win, loss and void with the exact same accepted terms. Release the original held stake once; preserve both financial legs and the customer-visible outcome even for zero-credit losses.

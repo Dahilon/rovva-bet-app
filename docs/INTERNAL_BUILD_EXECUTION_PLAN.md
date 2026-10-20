@@ -1,5 +1,7 @@
 # Rovva internal build execution plan
 
+**Scope update, 19 October 2026:** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) governs new work. This plan's local PostgreSQL and simulation architecture remains a test harness; its production finance ownership and fixed sequencing assumptions are superseded. Preserve dated implementation results below.
+
 Date: 18 October 2026  
 Status: active implementation. The internal payment simulator is implemented on an isolated PostgreSQL test database; Chapa remains a separate, unverified provider path.  
 Parent: [Rovva launch master plan](BETCONSTRUCT_ROVVA_LAUNCH_MASTER_PLAN.md)

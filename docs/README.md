@@ -1,5 +1,9 @@
 # Product and Engineering Context
 
+**Current decision record (19 October 2026):** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) governs new work. [Supplier technical discovery](SUPPLIER_TECHNICAL_DISCOVERY_CHECKLIST.md) tracks written answers still needed. Older plans below preserve their dated assumptions, implementation evidence and tests; conflicting supplier selection, wallet authority and fixed build sequence claims are superseded.
+
+For the researched API-versus-turnkey responsibility map and supplier-neutral build order, read [Turnkey supplier/Rovva ownership and build plan](TURNKEY_SUPPLIER_ROVVA_OWNERSHIP_AND_BUILD_PLAN.md). It keeps wallet, payment, sportsbook and ELS authority conditional on written specifications.
+
 For the current chronological developer-API, supplier-sandbox, and Ethiopia real-money gate plan, read [ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md](ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md). It specifies the next coding task and separates fake-money work from unverified launch dependencies.
 
 For the next financial-control task, use [WALLET_AND_BET_AUDITABILITY_PLAN.md](WALLET_AND_BET_AUDITABILITY_PLAN.md). It defines the audit-first scope, user-scoped wallet and bet records, lifecycle invariants, UI consistency, reconciliation, and fake-money-only exit criteria, with Kenya as a systems reference and Ethiopia-specific requirements kept as open legal gates.

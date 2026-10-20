@@ -38,15 +38,24 @@ async function request(path, options = {}) {
   const developmentHeaders = developmentUser ? { 'X-Rovva-Dev-User': developmentUser } : {};
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    signal: options.signal || AbortSignal.timeout(15000),
     headers: { Accept: 'application/json', ...authorization, ...developmentHeaders, ...(options.headers || {}) },
   });
   let payload = null;
   try { payload = await response.json(); } catch {}
-  if (!response.ok) throw new Error(payload?.error || `Backend request failed (${response.status}).`);
+  if (!response.ok) {
+    const error = new Error(payload?.error || `Backend request failed (${response.status}).`);
+    error.status = response.status;
+    error.code = payload?.code;
+    error.operation = payload?.operation;
+    throw error;
+  }
   return payload;
 }
 
 export const apiBaseUrl = API_BASE_URL;
+export const getBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}`).then(payload => payload.operation);
+export const cancelBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}/cancel`, { method: 'POST' }).then(payload => payload.operation);
 export const listSimulatedPayments = () => request('/api/wallet/simulation/payments');
 export const createSimulatedPayment = body => request('/api/wallet/simulation/payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const resolveSimulatedPayment = (id, outcome) => request(`/api/wallet/simulation/payments/${encodeURIComponent(id)}/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome }) });
@@ -87,6 +96,7 @@ export async function createQuote({ eventId, outcome, marketId, selectionId, cli
 export async function placeBet({ eventId, outcome, marketId, selectionId, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }) {
   const payload = await request('/api/bets', {
     method: 'POST',
+    signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify({ eventId, outcome, marketId, selectionId, quoteId, stake, idempotencyKey, clientAttemptId, displayedSelection, displayedOdds }),
   });

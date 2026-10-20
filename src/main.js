@@ -1,4 +1,7 @@
 import './style.css';
+import { isSettledBetStatus, settlementReturn } from './domain/settlementReturn.js';
+import { cancelBetOperation, getBetOperation } from './api/client.js';
+import { assertBetAttemptAction, canRecoverAcceptedAttempt, classifyBetOperation, createBetAttemptStore, resumeBetAttempt } from './domain/betAttempt.js';
 import { assertReviewedQuote } from './domain/quoteConsent.js';
 import { paymentSimulationEnabled, simulationModal, installPaymentSimulation } from './paymentSimulation.js';
 import { getReplay, controlReplay, apiBaseUrl, getOrCreateDevelopmentUserId, setDevelopmentUserId } from './api/client.js';
@@ -19,6 +22,53 @@ import { fixedMoneyInput, fromMinorUnits, normalizeMoneyInput } from './domain/m
 import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, supabaseConfigured } from './auth/supabase.js';
 
 const app = document.querySelector('#app');
+const betAttempts = createBetAttemptStore({
+  getItem: key => sessionStorage.getItem(key),
+  setItem: (key, value) => sessionStorage.setItem(key, value),
+  removeItem: key => sessionStorage.removeItem(key),
+}, apiBaseUrl);
+
+function recoverAcceptedAttempt(owner, bets) {
+  if (state.betSubmitting || state.user?.id !== owner) return;
+  const pending = betAttempts.read(owner);
+  if (!canRecoverAcceptedAttempt({ owner, currentOwner: state.user?.id, submitting: state.betSubmitting, pending, bets })) return;
+  state.selected = state.selected.filter(item => !(item.eventId === pending.body.eventId && item.outcome === pending.body.outcome && (item.marketId || null) === (pending.body.marketId || null) && (item.selectionId || null) === (pending.body.selectionId || null)));
+  state.betIdempotencyKey = null;
+  state.betQuote = null;
+  persistTicket();
+  betAttempts.clear(owner);
+  const accepted = bets.find(bet => bet.idempotencyKey === pending.body.idempotencyKey);
+  state.betTab = isSettledBetStatus(mapBackendBet(accepted).status) ? 'settled' : 'open';
+  state.betAttemptNotice = { owner, message: 'Your demo bet was accepted. View its ticket in My Bets.', accepted: true };
+}
+
+function resolveUnplacedAttempt(owner, pending, operation) {
+  const outcome = classifyBetOperation(pending, operation);
+  if (!['rejected', 'cancelled'].includes(outcome) || state.user?.id !== owner
+    || betAttempts.read(owner)?.body.idempotencyKey !== pending.body.idempotencyKey) return false;
+  betAttempts.clear(owner);
+  state.betIdempotencyKey = null;
+  state.betQuote = null;
+  state.betReviewOpen = false;
+  state.betAttemptNotice = {
+    owner,
+    message: outcome === 'rejected' ? `Bet not placed: ${operation.message} Review your slip before trying again.` : 'Placement attempt cancelled before acceptance. No bet was placed.',
+    accepted: false,
+  };
+  return true;
+}
+
+async function inspectSavedBetAttempt(owner) {
+  if (state.betSubmitting || state.user?.id !== owner) return;
+  let pending;
+  try { pending = betAttempts.read(owner); } catch { return; }
+  if (!pending) return;
+  try {
+    const operation = await getBetOperation(pending.body.idempotencyKey);
+    if (state.betSubmitting || state.user?.id !== owner) return;
+    if (resolveUnplacedAttempt(owner, pending, operation)) render();
+  } catch { /* A failed lookup leaves the saved attempt available for explicit recovery. */ }
+}
 installPaymentSimulation(app, { render: () => render(), refreshAccount: () => loadBackendAccount() });
 let replayInfo = null;
 let replayBusy = false;
@@ -260,6 +310,7 @@ const state = {
   accountWallet: null,
   accountStatus: 'loading',
   accountError: '',
+  betAttemptNotice: null,
   transactionFilter: 'all',
   transactionDetailId: null,
   betReviewOpen: false,
@@ -558,6 +609,7 @@ function mapBackendLedgerEntry(entry) {
 }
 
 async function loadBackendAccount() {
+  const accountOwner = state.user?.id;
   // Replay provides public fixture/market data, not an anonymous shared wallet.
   // Private account endpoints still require Skip Login or a real signed-in user.
   if (!state.user) {
@@ -566,6 +618,7 @@ async function loadBackendAccount() {
     state.transactions = [];
     state.accountStatus = 'ready';
     state.accountError = '';
+    state.betAttemptNotice = null;
     render();
     return;
   }
@@ -573,6 +626,8 @@ async function loadBackendAccount() {
   state.accountError = '';
   try {
     const [wallet, bets, ledger, simulation] = await Promise.all([getWallet(), getBets(), getLedger(), paymentSimulationEnabled ? listSimulatedPayments() : Promise.resolve({ payments: [] })]);
+    if (state.user?.id !== accountOwner) return;
+    recoverAcceptedAttempt(accountOwner, bets);
     state.accountWallet = wallet;
     state.bets = bets.map(mapBackendBet);
     const postedTransactions = ledger.map(mapBackendLedgerEntry);
@@ -584,6 +639,7 @@ async function loadBackendAccount() {
     state.transactions = [...postedTransactions, ...unpostedSimulatedDeposits].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     if (state.user) state.user.balance = Number(wallet.balance);
     state.accountStatus = 'ready';
+    void inspectSavedBetAttempt(accountOwner);
     const returnedTxRef = new URLSearchParams(location.search).get('chapa_tx_ref');
     if (returnedTxRef && state.user) {
       let finalPaymentState = false;
@@ -907,7 +963,7 @@ function eventSettlementState(event) {
 }
 
 function settlementResultBanner(bet) {
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  const settled = isSettledBetStatus(bet.status);
   if (!settled) return '';
   const won = bet.status === 'won';
   const voided = bet.status === 'void';
@@ -932,11 +988,11 @@ function sportsOutcomeCardTemplate(event, settlement, selection = null) {
 }
 
 function betReturnedAmount(bet) {
-  return bet.status === 'won' ? bet.potentialReturn : bet.status === 'void' ? bet.stake : bet.status === 'cashed_out' ? bet.returnedAmount : 0;
+  return settlementReturn(bet);
 }
 
 function sortBets(list, sort) {
-  const withReturn = (bet) => (['won', 'lost', 'void', 'cashed_out'].includes(bet.status) ? betReturnedAmount(bet) : bet.potentialReturn);
+  const withReturn = (bet) => (isSettledBetStatus(bet.status) ? betReturnedAmount(bet) : bet.potentialReturn);
   const sorted = [...list];
   if (sort === 'oldest') sorted.sort((a, b) => new Date(a.acceptedAt) - new Date(b.acceptedAt));
   else if (sort === 'stake') sorted.sort((a, b) => Number(b.stake) - Number(a.stake));
@@ -947,7 +1003,7 @@ function sortBets(list, sort) {
 
 function betTimelineTemplate(bet) {
   const match = eventById(bet.eventId);
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  const settled = isSettledBetStatus(bet.status);
   const steps = [{ state: 'done', icon: '✓', label: 'Accepted', time: formatFullTimestamp(bet.acceptedAt) }];
   const started = bet.status === 'live' || Boolean(bet.startedAt);
   if (started) {
@@ -1079,6 +1135,7 @@ async function refreshPositions() {
       const [betsResult, walletResult, ledgerResult] = await Promise.allSettled([getBets(), getWallet(), getLedger()]);
       if (sellingPosition || revision !== positionRevision || state.user !== user) return;
       if (betsResult.status === 'fulfilled' && walletResult.status === 'fulfilled' && ledgerResult.status === 'fulfilled') {
+        if (!state.betSubmitting) recoverAcceptedAttempt(user.id, betsResult.value);
         state.bets = betsResult.value.map(mapBackendBet);
         state.accountWallet = walletResult.value;
         state.transactions = ledgerResult.value.map(mapBackendLedgerEntry);
@@ -1149,7 +1206,7 @@ function betTicketCardTemplate(bet) {
   const match = eventById(bet.eventId);
   const valuation = positionValuation(bet, match);
   const expanded = state.expandedBetId === bet.id;
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  const settled = isSettledBetStatus(bet.status);
   const returned = betReturnedAmount(bet);
   const returnValue = settled ? returned : bet.potentialReturn;
   const walletRecords = state.transactions.filter((transaction) => transaction.betId === bet.id);
@@ -1430,7 +1487,7 @@ function demoOpenBetsValue() {
 
 function profileAnalytics() {
   const active = state.bets.filter((bet) => ['pending', 'open', 'live', 'under_review'].includes(bet.status));
-  const settled = state.bets.filter((bet) => ['won', 'lost', 'void', 'cashed_out'].includes(bet.status));
+  const settled = state.bets.filter((bet) => isSettledBetStatus(bet.status));
   const totalStake = state.bets.reduce((sum, bet) => sum + Number(bet.stake || 0), 0);
   const returned = settled.reduce((sum, bet) => sum + Number(betReturnedAmount(bet) || 0), 0);
   const net = returned - settled.reduce((sum, bet) => sum + Number(bet.stake || 0), 0);
@@ -1682,7 +1739,7 @@ function betFlowModalTemplate() {
 
 function recentPositionSlipTemplate(bet, { mobile = false } = {}) {
   const match = eventById(bet.eventId);
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  const settled = isSettledBetStatus(bet.status);
   const current = settled ? betReturnedAmount(bet) : Number(bet.currentValue ?? bet.stake ?? 0);
   const pnl = current - Number(bet.stake || 0);
   const tone = pnl > 0 ? 'positive' : pnl < 0 ? 'negative' : 'neutral';
@@ -1695,7 +1752,7 @@ function recentPositionSlipTemplate(bet, { mobile = false } = {}) {
 
 function positionRowTemplate(bet) {
   const match = eventById(bet.eventId);
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(bet.status);
+  const settled = isSettledBetStatus(bet.status);
   const current = settled ? betReturnedAmount(bet) : Number(bet.currentValue ?? bet.stake ?? 0);
   const pnl = current - Number(bet.stake || 0);
   const tone = pnl > 0 ? 'positive' : pnl < 0 ? 'negative' : 'neutral';
@@ -3046,9 +3103,12 @@ function protectedAccountTemplate(type) {
   if (!state.user) {
     return `<main id="main-content" class="shell-width simple-page protected-page"><section><span>Rovva account</span><h1>${title}</h1><p>Sign in to access your fake-money ${title.toLowerCase()}.</p><button type="button" data-auth-open="login">Sign in to continue</button></section></main>`;
   }
+  if (state.accountStatus !== 'ready') {
+    return `<main id="main-content" class="shell-width simple-page protected-page"><section role="status"><span>Development account · fake ETB</span><h1>${title}</h1><p>${state.accountStatus === 'loading' ? 'Loading your account…' : 'Your account data could not be loaded. The balances and history below are unavailable.'}</p>${state.accountStatus === 'error' ? '<button type="button" data-retry-account>Retry account sync</button>' : ''}</section></main>`;
+  }
   if (type === '/my-bets') {
     const walletTab = state.betTab === 'wallet';
-    const tabBets = walletTab ? [] : state.bets.filter((bet) => state.betTab === 'open' ? ['open', 'live', 'under_review'].includes(bet.status) : state.betTab === 'orders' ? ['pending'].includes(bet.status) : ['won', 'lost', 'void', 'cashed_out'].includes(bet.status));
+    const tabBets = walletTab ? [] : state.bets.filter((bet) => state.betTab === 'open' ? ['open', 'live', 'under_review'].includes(bet.status) : state.betTab === 'orders' ? ['pending'].includes(bet.status) : isSettledBetStatus(bet.status));
     const historyFiltered = state.betTab === 'settled' && state.betHistoryFilter !== 'all'
       ? tabBets.filter((bet) => bet.status === state.betHistoryFilter)
       : tabBets;
@@ -3085,7 +3145,7 @@ function protectedAccountTemplate(type) {
           const won = bet.status === 'won';
           const lost = bet.status === 'lost';
           const value = won ? betReturnedAmount(bet) : lost ? Number(bet.stake || 0) : bet.status === 'cashed_out' ? betReturnedAmount(bet) : Number(bet.stake || 0);
-          const activity = won ? 'Won' : lost ? 'Lost' : bet.status === 'cashed_out' ? 'Sold' : bet.status === 'void' ? 'Refunded' : 'Bought';
+          const activity = won ? 'Won' : lost ? 'Lost' : bet.status === 'cashed_out' ? 'Sold' : ['void', 'cancelled'].includes(bet.status) ? 'Refunded' : 'Bought';
           const tone = won || bet.status === 'cashed_out' ? 'positive' : lost ? 'negative' : '';
           const valueLabel = won || bet.status === 'cashed_out' ? `+${currency(value)}` : lost ? `−${currency(value)}` : currency(value);
           return `<article class="bets-history-row ${tone}" role="row"><a class="bets-history-market" href="/event/${escapeHtml(bet.eventId)}" data-link><span class="bets-history-icon">${escapeHtml(bet.home.charAt(0))}</span><span><strong>${escapeHtml(bet.home)} <em>vs</em> ${escapeHtml(bet.away)}</strong><small>${escapeHtml(bet.selectionLabel)}</small></span></a><span class="bets-history-activity">${activity}</span><strong class="bets-history-value ${tone}">${valueLabel}</strong><time class="bets-history-time">${relativeTimestamp(bet.settledAt || bet.acceptedAt)}</time><button class="bets-history-share" type="button" data-open-share-composer="${escapeHtml(bet.eventId)}" data-share-bet-id="${escapeHtml(bet.id)}" aria-label="Share position"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button></article>`;
@@ -3405,7 +3465,7 @@ function groupChatMessagesTemplate(group, messages) {
         const content = message.kind === 'position' && message.pick?.position
           ? squadPositionCardTemplate(message.pick.position, { chat: true })
           : message.kind === 'pick'
-          ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = ['won', 'lost', 'void', 'cashed_out'].includes(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · Got in at <b>${(originalOdds || latestOdds).toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>now ${latestOdds.toFixed(2)}x ${latestOdds > originalOdds ? '▲' : '▼'}</em>` : ''}</span>${message.pick?.stake ? `<small class="shared-stake">Staked · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : `Bet on this${message.pick?.stake ? ` · ${currency(message.pick.stake)}` : ''}`}</button></div>`; })()
+          ? (() => { const shared = message.pick?.selection || {}; const sharedEvent = eventById(shared.eventId); const latestOdds = Number(sharedEvent?.odds?.[shared.outcome] || message.pick?.currentOdds || shared.odds || 0); const originalOdds = Number(message.pick?.oddsAtShare || shared.odds || 0); const settled = isSettledBetStatus(message.pick?.status); const statusLabel = message.pick?.status === 'won' ? 'Won' : message.pick?.status === 'lost' ? 'Lost' : message.pick?.status === 'void' ? 'Voided' : message.pick?.status === 'cashed_out' ? 'Cashed out' : message.pick?.status === 'live' ? 'Live' : 'Open'; return `<div class="group-chat-pick-card ${settled ? 'settled' : ''}"><small>${message.pick?.status === 'live' ? '● Live share' : 'Shared match'}</small><strong>${escapeHtml(sharedEvent ? selectionLabelFor({ ...shared, home: sharedEvent.home, away: sharedEvent.away }) : message.message)}</strong><span>${escapeHtml(shared.home || '')} vs ${escapeHtml(shared.away || '')} · Got in at <b>${(originalOdds || latestOdds).toFixed(2)}x</b>${originalOdds && latestOdds !== originalOdds && !settled ? ` <em>now ${latestOdds.toFixed(2)}x ${latestOdds > originalOdds ? '▲' : '▼'}</em>` : ''}</span>${message.pick?.stake ? `<small class="shared-stake">Staked · ${currency(message.pick.stake)}</small>` : ''}<small class="shared-status ${settled ? 'settled' : ''}">${statusLabel}${message.pick?.result ? ` · ${escapeHtml(message.pick.result)}` : ''}</small>${message.message ? `<p>${escapeHtml(message.message)}</p>` : ''}<button type="button" data-load-chat-pick="${escapeHtml(message.id)}">${settled ? 'View result' : `Bet on this${message.pick?.stake ? ` · ${currency(message.pick.stake)}` : ''}`}</button></div>`; })()
           : `<p>${escapeHtml(message.message)}</p>`;
         const react = (key, icon) => `<button type="button" class="has-count" data-react-chat="${escapeHtml(message.id)}" data-reaction="${key}" aria-label="${key === 'fire' ? 'Fire' : 'Agree'}">${icon}${reactions[key] ? ` ${reactions[key]}` : ''}</button>`;
         const isCard = message.kind === 'position' || message.kind === 'pick';
@@ -3721,7 +3781,7 @@ function squadWorkspaceTemplate(group, content, pageClass = '') {
 function squadPositionsFor(group) {
   if (group?.backendPositions) return group.backendPositions;
   const activeStatuses = ['pending', 'open', 'live', 'under_review'];
-  const settledStatuses = ['won', 'lost', 'void', 'cashed_out'];
+  const settledStatuses = ['won', 'lost', 'void', 'cancelled', 'cashed_out'];
   const positions = new Map();
   const addPosition = (position) => {
     const key = `${position.userId}:${position.selection?.eventId}:${position.selection?.outcome}`;
@@ -3770,7 +3830,7 @@ function squadPositionsFor(group) {
 function squadPositionCardTemplate(position, { chat = false, preview = false } = {}) {
   const selection = position.selection || {};
   const event = eventById(selection.eventId);
-  const settled = ['won', 'lost', 'void', 'cashed_out'].includes(position.status);
+  const settled = isSettledBetStatus(position.status);
   const market = event ? `${event.home} vs ${event.away}` : `${selection.home || 'Market'} vs ${selection.away || ''}`;
   const direction = selection.outcome === 'home' ? selection.home : selection.outcome === 'away' ? selection.away : selection.outcome === 'draw' ? 'Draw' : selection.outcome || 'Position';
   const odds = Number(selection.odds || 0);
@@ -4300,6 +4360,14 @@ function render(preserveScroll = true) {
     if (openMarketGroupIds.has(group.dataset.marketGroupId)) group.open = true;
   ensureEventDetail();
   });
+  if (state.user?.id) {
+    try {
+      if (betAttempts.read(state.user.id)) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">Bet outcome unknown · your original attempt is saved. <button type="button" data-resume-bet ${state.betSubmitting ? 'disabled' : ''}>Check pending bet</button> <button type="button" data-cancel-bet-attempt title="Cancel an unresolved placement attempt. An accepted ticket remains active." ${state.betSubmitting ? 'disabled' : ''}>Cancel attempt</button></div>`);
+    } catch {
+      app.insertAdjacentHTML('afterbegin', '<div class="offline-banner" role="alert">Saved bet attempt needs review. New submissions are blocked until recovery is available.</div>');
+    }
+  }
+  if (state.betAttemptNotice?.owner === state.user?.id) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">${escapeHtml(state.betAttemptNotice.message)} ${state.betAttemptNotice.accepted ? '<button type="button" data-view-recovered-bet>View My Bets</button>' : ''}<button type="button" data-dismiss-bet-attempt aria-label="Dismiss bet update">×</button></div>`);
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
   document.body.classList.toggle('squad-workspace-active', currentPath().startsWith('/social/group/'));
   document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException) || Boolean(state.groupInviteOpen) || Boolean(state.shareComposer) || state.squadInviteOpen || Boolean(state.squadFriendsOpen) || Boolean(state.groupInviteSheetOpen) || Boolean(state.positionSharingPickerOpen) || Boolean(state.squadNameEditorOpen));
@@ -4343,28 +4411,43 @@ function render(preserveScroll = true) {
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
-async function placeCurrentBet() {
+async function placeCurrentBet({ recover = false } = {}) {
   if (state.betSubmitting) return;
-  const selection = state.selected.at(-1);
-  if (!selection || !state.user || state.stake <= 0 || state.stake > Number(state.user.balance)) {
+  const owner = state.user?.id;
+  let pending;
+  try {
+    pending = betAttempts.read(owner);
+    assertBetAttemptAction(pending, { recover });
+  }
+  catch (error) { showToast(error.message || 'Cannot safely recover the saved bet.'); return; }
+  const selection = pending?.selection || state.selected.at(-1);
+  if (!selection || !state.user || (!pending && (state.stake <= 0 || state.stake > Number(state.user.balance)))) {
     showToast('The demo bet could not be placed. Check the selection, stake and balance.');
     return;
   }
   const selectionLabel = selectionLabelFor(selection);
-  const idempotencyKey = state.betIdempotencyKey || (state.betIdempotencyKey = demoIdFactory('IDEMP'));
+  const idempotencyKey = pending?.body.idempotencyKey || (state.betIdempotencyKey = demoIdFactory('IDEMP'));
   state.betSubmitting = true;
   render();
   try {
-    const quote = await requestBetQuote(selection);
-    if (!quote) return;
-    state.betQuote = quote;
-    const placed = await placeBetWithBackend({ eventId: selection.eventId, outcome: selection.outcome, marketId: selection.marketId, selectionId: selection.selectionId, quoteId: quote.id, stake: state.stake, idempotencyKey, clientAttemptId: idempotencyKey, displayedSelection: selectionLabel, displayedOdds: selection.odds });
+    if (!pending) {
+      const quote = await requestBetQuote(selection);
+      state.betQuote = quote;
+      pending = betAttempts.save(owner, { eventId: selection.eventId, outcome: selection.outcome, marketId: selection.marketId, selectionId: selection.selectionId, quoteId: quote.id, stake: state.stake, idempotencyKey, clientAttemptId: idempotencyKey, displayedSelection: selectionLabel, displayedOdds: selection.odds }, selection);
+      state.betAttemptNotice = null;
+    }
+    const placed = await resumeBetAttempt(pending, { getOperation: getBetOperation, getWallet, submit: placeBetWithBackend });
+    if (state.user?.id !== owner) return;
+    if (placed.outcome) {
+      if (resolveUnplacedAttempt(owner, pending, placed.operation)) showToast(state.betAttemptNotice.message);
+      return;
+    }
     const domainBet = placed.bet;
     const bet = {
       id: domainBet.id, idempotencyKey: domainBet.idempotencyKey, eventId: domainBet.eventId,
       home: selection.home || eventById(domainBet.eventId)?.home || 'Home', away: selection.away || eventById(domainBet.eventId)?.away || 'Away',
       outcome: domainBet.outcome, marketId: domainBet.marketId, selectionId: domainBet.selectionId, marketType: domainBet.marketType, period: domainBet.period, line: domainBet.line, marketLabel: selection.marketLabel, selectionLabel: domainBet.selectionLabel || selectionLabel, odds: domainBet.odds, stake: Number(domainBet.stake), stakeMinor: domainBet.stakeMinor,
-      potentialReturn: Number(domainBet.potentialReturn), potentialReturnMinor: domainBet.potentialReturnMinor, status: 'open', domainStatus: domainBet.status,
+      potentialReturn: Number(domainBet.potentialReturn), potentialReturnMinor: domainBet.potentialReturnMinor, status: mapBackendBet(domainBet).status, domainStatus: domainBet.status,
       acceptedAt: domainBet.acceptedAt, balanceAfter: placed.wallet.balance,
     };
     state.user.balance = Number(placed.wallet.balance);
@@ -4375,23 +4458,61 @@ async function placeCurrentBet() {
     state.recentBetId = bet.id;
     state.selected = state.selected.filter((item) => !(item.eventId === selection.eventId && item.outcome === selection.outcome && (item.marketId || null) === (selection.marketId || null) && (item.selectionId || null) === (selection.selectionId || null)));
     state.focusedMarket = state.selected.at(-1) ? { eventId: state.selected.at(-1).eventId, outcome: state.selected.at(-1).outcome, marketId: state.selected.at(-1).marketId || null, selectionId: state.selected.at(-1).selectionId || null } : null;
-    state.stake = 0;
+    if (!recover) state.stake = 0;
     state.betIdempotencyKey = null;
     state.betSubmitting = false;
     state.betQuote = null;
     state.mobileSlipOpen = Boolean(state.selected.length);
     persistTicket();
     persistAccountActivity();
+    betAttempts.clear(owner);
+    state.betReviewOpen = false;
+    state.betAttemptNotice = null;
+    state.betTab = isSettledBetStatus(bet.status) ? 'settled' : 'open';
+    navigate('/my-bets');
     showToast(placed.duplicate ? 'Already bought' : 'Bought', 'success');
   } catch (error) {
+    if (state.user?.id === owner) {
+      let resolved = false;
+      if (pending && error.operation) {
+        try { resolved = resolveUnplacedAttempt(owner, pending, error.operation); } catch {}
+      }
+      if (resolved) { showToast(state.betAttemptNotice.message); return; }
+      // HTTP status alone does not prove a durable refusal; preserve the original key.
+      if (!pending) state.betIdempotencyKey = null;
+      if (pending) showToast('Bet status not confirmed. Use Check pending bet to recover the original attempt; do not submit a replacement.');
+      else if (!await recoverStaleBetPrice(error)) showToast(betSubmissionErrorMessage(error));
+    }
+  } finally {
     state.betSubmitting = false;
-    state.betIdempotencyKey = null;
-    if (!await recoverStaleBetPrice(error)) showToast(betSubmissionErrorMessage(error));
   }
   render();
 }
 
 app.addEventListener('click', async (event) => {
+  if (event.target.closest('[data-resume-bet]')) { await placeCurrentBet({ recover: true }); return; }
+  if (event.target.closest('[data-cancel-bet-attempt]')) {
+    const owner = state.user?.id;
+    if (!owner || state.betSubmitting) return;
+    let pending;
+    try { pending = betAttempts.read(owner); } catch { showToast('Saved attempt needs review.'); return; }
+    if (!pending) return;
+    state.betSubmitting = true;
+    render();
+    try {
+      const operation = await cancelBetOperation(pending.body.idempotencyKey);
+      if (state.user?.id !== owner) return;
+      const outcome = classifyBetOperation(pending, operation);
+      if (outcome === 'accepted') {
+        state.betSubmitting = false;
+        await placeCurrentBet({ recover: true });
+      } else if (resolveUnplacedAttempt(owner, pending, operation)) showToast(state.betAttemptNotice.message);
+    } catch { if (state.user?.id === owner) showToast('Cancellation is unconfirmed. Check the saved attempt again.'); }
+    finally { state.betSubmitting = false; render(); }
+    return;
+  }
+  if (event.target.closest('[data-view-recovered-bet]')) { state.betAttemptNotice = null; navigate('/my-bets'); return; }
+  if (event.target.closest('[data-dismiss-bet-attempt]')) { state.betAttemptNotice = null; render(); return; }
   if (!state.user && event.target.closest('.match-chat-card')) {
     event.preventDefault();
     state.authIntent = 'login';
@@ -4821,81 +4942,7 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (event.target.closest('[data-confirm-bet]')) {
-    if (state.betSubmitting) return;
-    const selection = state.selected.at(-1);
-    if (!selection || !state.user || state.stake <= 0 || state.stake > state.user.balance) {
-      state.betReviewOpen = false;
-      showToast('The demo bet could not be confirmed. Check the selection, stake and balance.');
-      return;
-    }
-    const selectionLabel = selectionLabelFor(selection);
-    const idempotencyKey = state.betIdempotencyKey || (state.betIdempotencyKey = demoIdFactory('IDEMP'));
-    state.betSubmitting = true;
-    render();
-    try {
-      const quote = await requestBetQuote(selection);
-      if (!quote) return;
-      state.betQuote = quote;
-      const placed = await placeBetWithBackend({ eventId: selection.eventId, outcome: selection.outcome, marketId: selection.marketId, selectionId: selection.selectionId, quoteId: quote.id, stake: state.stake, idempotencyKey, clientAttemptId: idempotencyKey, displayedSelection: selectionLabel, displayedOdds: selection.odds });
-      const domainBet = placed.bet;
-      const bet = {
-        id: domainBet.id,
-        idempotencyKey: domainBet.idempotencyKey,
-        eventId: domainBet.eventId,
-        home: selection.home || eventById(domainBet.eventId)?.home || 'Home',
-        away: selection.away || eventById(domainBet.eventId)?.away || 'Away',
-        outcome: domainBet.outcome,
-        marketId: domainBet.marketId,
-        selectionId: domainBet.selectionId,
-        marketType: domainBet.marketType,
-        period: domainBet.period,
-        line: domainBet.line,
-        marketLabel: selection.marketLabel,
-        selectionLabel: domainBet.selectionLabel || selectionLabel,
-        odds: domainBet.odds,
-        stake: Number(domainBet.stake),
-        stakeMinor: domainBet.stakeMinor,
-        potentialReturn: Number(domainBet.potentialReturn),
-        potentialReturnMinor: domainBet.potentialReturnMinor,
-        status: 'open',
-        domainStatus: domainBet.status,
-        acceptedAt: domainBet.acceptedAt,
-        balanceAfter: placed.wallet.balance,
-      };
-      state.user.balance = Number(placed.wallet.balance);
-      if (placed.duplicate) {
-        state.bets = state.bets.some((item) => item.id === bet.id) ? state.bets : [bet, ...state.bets];
-        showToast('That demo bet was already accepted.');
-      } else {
-        state.bets = [bet, ...state.bets];
-        if (placed.ledgerEntry) {
-          state.transactions = [{
-            id: placed.ledgerEntry.id, betId: bet.id, type: placed.ledgerEntry.type, label: `${bet.selectionLabel} stake`, amount: fromMinorUnits(placed.ledgerEntry.amountMinor),
-            fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: placed.ledgerEntry.createdAt, processedAt: placed.ledgerEntry.createdAt,
-            amountMinor: placed.ledgerEntry.amountMinor, balanceAfterMinor: placed.ledgerEntry.balanceAfterMinor,
-            description: placed.ledgerEntry.description,
-          }, ...state.transactions];
-        }
-      }
-    } catch (error) {
-      state.betSubmitting = false;
-      state.betReviewOpen = false;
-      if (!await recoverStaleBetPrice(error)) showToast(betSubmissionErrorMessage(error));
-      render();
-      return;
-    }
-    state.selected = [];
-    state.focusedMarket = null;
-    state.stake = 0;
-    state.betIdempotencyKey = null;
-    state.betSubmitting = false;
-    state.betQuote = null;
-    state.betReviewOpen = false;
-    state.receipt = null;
-    persistTicket();
-    persistAccountActivity();
-    showToast(placed.duplicate ? 'Already bought' : 'Bought', 'success');
-    render();
+    await placeCurrentBet();
     return;
   }
   if (event.target.closest('[data-view-my-bets]')) {
@@ -4995,7 +5042,7 @@ app.addEventListener('click', async (event) => {
   if (settlement) {
     const bet = state.bets.find((item) => item.id === settlement.dataset.settleBet);
     const result = settlement.dataset.result;
-    if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !['won', 'lost', 'void', 'cashed_out'].includes(result)) return;
+    if (!bet || !['pending', 'open', 'live'].includes(bet.status) || !isSettledBetStatus(result)) return;
     try {
       const settled = await settleBetWithBackend({ betId: bet.id, result, reason: result === 'won' || result === 'lost' ? 'Official demo result recorded' : result === 'void' ? 'Event voided in demo controls' : 'Demo settlement control' });
       state.user.balance = Number(settled.wallet.balance);

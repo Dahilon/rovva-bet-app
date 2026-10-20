@@ -1,5 +1,7 @@
 # Rovva: numbered internal build and supplier integration specification
 
+**Scope update, 19 October 2026:** Follow [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) for current supplier and wallet decisions. The fixed sequence and responsibility assignments below are historical proposals; retain task IDs and acceptance evidence without treating unbuilt work as complete.
+
 Planning update: 18 October 2026. Owner: Dahilon. Parent: [Rovva launch master plan](BETCONSTRUCT_ROVVA_LAUNCH_MASTER_PLAN.md). Operational evidence: [internal execution log](INTERNAL_BUILD_EXECUTION_PLAN.md).
 
 This document specifies future work. Writing a requirement here does not establish that it has been implemented, tested, approved or certified. This update changes documentation only.

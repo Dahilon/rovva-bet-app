@@ -1,5 +1,7 @@
 # Rovva: build, own, test, buy, and launch plan
 
+**Scope update, 19 October 2026:** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) governs new ownership decisions. Preserve this dated strategy as historical context; its production build assumptions require supplier technical evidence.
+
 **Decision date:** 3 October 2026  
 **Scope:** Both sibling repositories: `RovvaBetApp` (web) and `rovva-bet-backend` (API, domain, data, replay).  
 **Status:** Strategy and ordered implementation plan, not a declaration that the listed controls are complete.  

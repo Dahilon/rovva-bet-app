@@ -1,8 +1,24 @@
 # Product and Engineering Context
 
+For the implemented staff reconciliation queue, contract and verification limits, read [IC-3 queue implementation](IC3_QUEUE_IMPLEMENTATION.md).
+
+For the next staff queue's primary-source research, bounded API/UI plan and acceptance tests, read [IC-3 reconciliation queue research](IC3_RECONCILIATION_QUEUE_RESEARCH_AND_PLAN.md) (planning only).
+
+For explicit resolution grants, evidence-linked atomic case closure and verification limits, read [IC-2 safe case resolution](IC2_SAFE_CASE_RESOLUTION.md).
+
+For staff case assignment, append-only notes, retry/concurrency controls and the review-state correction, read [IC-2 case ownership and notes](IC2_CASE_OWNERSHIP_AND_NOTES.md).
+
+For the payment verification review, redacted append-only evidence and state-event links, read [Payment verification evidence](PAYMENT_VERIFICATION_EVIDENCE_REVIEW.md).
+
+For the implemented staff payment investigation page, research, permissions, configuration and verification limits, read [IC-1 payment investigation](IC1_PAYMENT_INVESTIGATION_RESEARCH_AND_BUILD.md).
+
 **Current decision record (19 October 2026):** [Product scope and supplier boundaries](PRODUCT_SCOPE_AND_SUPPLIER_BOUNDARIES.md) governs new work. [Supplier technical discovery](SUPPLIER_TECHNICAL_DISCOVERY_CHECKLIST.md) tracks written answers still needed. Older plans below preserve their dated assumptions, implementation evidence and tests; conflicting supplier selection, wallet authority and fixed build sequence claims are superseded.
 
 For the researched API-versus-turnkey responsibility map and supplier-neutral build order, read [Turnkey supplier/Rovva ownership and build plan](TURNKEY_SUPPLIER_ROVVA_OWNERSHIP_AND_BUILD_PLAN.md). It keeps wallet, payment, sportsbook and ELS authority conditional on written specifications.
+
+For the next deep internal engineering work, use [Rovva internal control plane build plan](ROVVA_INTERNAL_CONTROL_PLANE_BUILD_PLAN.md). It inventories existing controls and stages reference tracing, evidence, exceptions, reconciliation, the ELS lab and recovery without building a second sportsbook or committing to a production wallet owner.
+
+The [IC-0 source and reference audit](IC0_SOURCE_AND_REFERENCE_AUDIT.md) maps the current deposit, withdrawal and bet evidence, identifies code-level traceability gaps, and states what remains unverified without a scratch PostgreSQL record trace.
 
 For the current chronological developer-API, supplier-sandbox, and Ethiopia real-money gate plan, read [ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md](ETHIOPIA_API_TO_LICENSE_EXECUTION_PLAN.md). It specifies the next coding task and separates fake-money work from unverified launch dependencies.
 

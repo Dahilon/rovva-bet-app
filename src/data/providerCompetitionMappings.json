@@ -1,0 +1,4 @@
+{
+  "description": "Map provider-specific competition identifiers to Rovva's stable sidebar/catalog IDs when a provider contract is selected.",
+  "mappings": {}
+}

@@ -1,6 +1,6 @@
 import './style.css';
 import { isSettledBetStatus, settlementReturn } from './domain/settlementReturn.js';
-import { cancelBetOperation, getBetOperation } from './api/client.js';
+import { cancelBetOperation, createSupportRequest, getBetOperation, getSupportRequest, getSupportRequests } from './api/client.js';
 import { assertBetAttemptAction, canRecoverAcceptedAttempt, classifyBetOperation, createBetAttemptStore, resumeBetAttempt } from './domain/betAttempt.js';
 import { assertReviewedQuote } from './domain/quoteConsent.js';
 import { paymentSimulationEnabled, simulationModal, installPaymentSimulation } from './paymentSimulation.js';
@@ -17,8 +17,21 @@ import depositCoin from './assets/deposit.webp';
 import tradeCoin from './assets/trade.webp';
 import { createQuote, getBets, getEvent, getEvents, getLedger, getWallet, placeBet as placeBetWithBackend, settleBet as settleBetWithBackend, getSquads, getSquadChat, getSquadMembers, getSquadPositions, postSquadChat, shareSquadPosition, createSquad as createSquadWithBackend, createSquadInvite as createSquadInviteWithBackend, joinSquad as joinSquadWithBackend } from './api/client.js';
 import { createSelection, eventById, events, normalizeSelection, outcomeColors, outcomeLabel, setEvents, shelves } from './data.js';
+let competitionLogoManifest = {};
+let competitionLogoAssets = {};
+if (import.meta.env.DEV) {
+  Promise.all([
+    import('./data/competitionLogoManifest.json'),
+    import('./data/competitionLogoAssets.dev.js'),
+  ]).then(([manifest, assets]) => {
+    competitionLogoManifest = manifest.default;
+    competitionLogoAssets = assets.default;
+    render();
+  }).catch(() => {});
+}
 import { translate } from './i18n.js';
 import { fixedMoneyInput, fromMinorUnits, normalizeMoneyInput } from './domain/money.js';
+import { resolveRovvaCompetitionId } from './domain/competitionIdentity.js';
 import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, supabaseConfigured } from './auth/supabase.js';
 
 const app = document.querySelector('#app');
@@ -75,6 +88,11 @@ let replayBusy = false;
 app.addEventListener('error', event => {
   if (event.target instanceof HTMLImageElement && event.target.closest('.team-badge')) {
     event.target.parentElement.textContent = event.target.alt.charAt(0) || '?';
+  }
+  if (event.target instanceof HTMLImageElement && event.target.closest('.competition-brand-mark')) {
+    const mark = event.target.parentElement;
+    mark.classList.remove('has-logo');
+    mark.textContent = event.target.dataset.fallback || '?';
   }
 }, true);
 
@@ -310,9 +328,17 @@ const state = {
   accountWallet: null,
   accountStatus: 'loading',
   accountError: '',
+  supportRequests: [],
+  supportRequestDetail: null,
+  supportRequestsStatus: 'idle',
+  supportRequestsError: '',
+  supportNotice: '',
+  supportSubmitting: false,
   betAttemptNotice: null,
   transactionFilter: 'all',
   transactionDetailId: null,
+  casinoPreviewId: null,
+  casinoFilterPanelOpen: false,
   betReviewOpen: false,
   recentBetId: null,
   positionDetailBetId: null,
@@ -422,6 +448,7 @@ const navItems = [
   ['/sports/live', 'Live'],
   ['/sports', 'Sports'],
   ['/sports/football', 'Football'],
+  ['/casino', 'Casino'],
   ['/social', 'Squad'],
 ];
 
@@ -461,6 +488,8 @@ function persistTicket() {
 }
 
 function navigate(path, { replace = false, keepMobileSlip = false } = {}) {
+  state.casinoPreviewId = null;
+  state.casinoFilterPanelOpen = false;
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
@@ -480,11 +509,38 @@ function navigate(path, { replace = false, keepMobileSlip = false } = {}) {
   state.shareComposer = null;
   state.groupShareOpen = null;
   state.groupCodeError = '';
+  state.supportNotice = '';
+  state.supportRequestDetail = null;
   if (!keepMobileSlip) state.mobileSlipOpen = false;
   window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
   syncSportsFilterFromRoute(path);
   render(false);
+  if (state.user?.id && (path === '/help/requests' || path.startsWith('/help/requests/'))) void loadSupportRequests();
   window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+let supportLoadOwner = null;
+async function loadSupportRequests() {
+  const owner = state.user?.id;
+  if (!owner) return;
+  if (supportLoadOwner === owner && state.supportRequestsStatus === 'loading') return;
+  supportLoadOwner = owner;
+  state.supportRequestsStatus = 'loading';
+  state.supportRequestsError = '';
+  render();
+  try {
+    state.supportRequests = await getSupportRequests();
+    state.supportRequestsStatus = 'ready';
+    const pathParts = currentPath().split('/').filter(Boolean);
+    if (pathParts[0] === 'help' && pathParts[1] === 'requests' && pathParts[2]) {
+      state.supportRequestDetail = await getSupportRequest(decodeURIComponent(pathParts[2]));
+    }
+  } catch (error) {
+    if (state.user?.id !== owner) return;
+    state.supportRequestsStatus = 'error';
+    state.supportRequestsError = error.message || 'Support requests could not be loaded.';
+  }
+  if (state.user?.id === owner && (currentPath() === '/help/requests' || currentPath().startsWith('/help/requests/'))) render();
 }
 
 function showToast(message, variant = 'default') {
@@ -2477,11 +2533,11 @@ const sportsCatalogue = [
     { id: 'spain-liga-acb', label: 'Spain Liga ACB', icon: 'S' }, { id: 'lnbp', label: 'LNBP', icon: 'L' },
     { id: 'france-lnb-elite', label: 'France LNB Elite', icon: 'F' }, { id: 'euroleague', label: 'EuroLeague', icon: 'E' },
     { id: 'vtb-united-league', label: 'VTB United League', icon: 'V' }, { id: 'denmark-basketligaen', label: 'Denmark Basketligaen', icon: 'D' },
-    { id: 'slovenia-liga-oti', label: 'Slovenia Liga OTI', icon: 'S' }, { id: 'slovakia-sbl', label: 'Slovakia SBL', icon: 'S' },
+    { id: 'slovenia-liga-oti', label: 'Slovenia Liga OTP', icon: 'S' }, { id: 'slovakia-sbl', label: 'Slovakia SBL', icon: 'S' },
     { id: 'hungary-nb-ia', label: 'Hungary NB I/A', icon: 'H' }, { id: 'france-elite-2', label: 'France Elite 2', icon: 'F' },
     { id: 'turkey-bsl', label: 'Turkey BSL', icon: 'T' }, { id: 'italy-lba-serie-a', label: 'Italy LBA Serie A', icon: 'I' },
     { id: 'lithuania-lkl', label: 'Lithuania LKL', icon: 'L' }, { id: 'japan-b-league', label: 'Japan B.League', icon: 'J' },
-    { id: 'british-super-league', label: 'British Super League', icon: 'B' },
+    { id: 'british-super-league', label: 'Super League Basketball', icon: 'B' },
   ] },
   { id: 'boxing', label: 'Boxing', icon: '🥊' },
   { id: 'cricket', label: 'Cricket', icon: '🏏', children: [{ id: 'odi-international-women', label: 'ODI Intl (W)', icon: 'W' }, { id: 'odi-international-men', label: 'ODI Intl (M)', icon: 'M' }, { id: 'county-championship', label: 'County Championship', icon: 'C' }] },
@@ -2525,13 +2581,13 @@ function filteredSportsEvents() {
   if (state.sportsFilter === 'live') return events.filter((event) => event.status === 'live');
   if (state.sportsFilter === 'today') return events.filter((event) => event.startsAt.startsWith('Today'));
   if (state.sportsFilter === 'soon') return events.filter((event) => event.status === 'scheduled').slice(0, 8);
-  if (state.sportsFilter === 'ethiopia-premier-league') return events.filter((event) => event.league === 'Ethiopia Premier League');
-  if (state.sportsFilter === 'caf-champions-league') return events.filter((event) => event.league === 'CAF Champions League');
-  if (state.sportsFilter === 'premier-league') return events.filter((event) => event.league === 'Premier League');
-  if (state.sportsFilter === 'la-liga') return events.filter((event) => event.league === 'La Liga');
-  if (state.sportsFilter === 'football') return events.filter(event => !event.sport || /soccer|football/i.test(event.sport));
-  if (state.sportsFilter === 'basketball') return events.filter(event => /basketball/i.test(event.sport));
-  if (state.sportsFilter === 'tennis') return events.filter(event => /^tennis$/i.test(event.sport));
+  const selectedGroup = africaSportsCatalogue.find(({ id }) => id === state.sportsFilter);
+  if (selectedGroup) {
+    if (selectedGroup.id === 'football') return events.filter((event) => !event.sportGroupId && (!event.sport || /soccer|football/i.test(event.sport)));
+    return events.filter((event) => event.sportGroupId === selectedGroup.id || String(event.sport || '').toLowerCase() === selectedGroup.id);
+  }
+  const selectedCompetition = africaSportsCatalogue.flatMap((group) => group.children || []).find(({ id }) => id === state.sportsFilter);
+  if (selectedCompetition) return events.filter((event) => (event.rovvaCompetitionId || resolveRovvaCompetitionId(event)) === selectedCompetition.id);
   return [];
 }
 
@@ -2540,8 +2596,15 @@ function sportsFilterTitle() {
   return [...sportsFilters, ...catalogueItems].find((item) => item.id === state.sportsFilter)?.label || 'Sports';
 }
 
+function competitionBrandMark(id, label, fallback = '') {
+  const entry = competitionLogoManifest[id];
+  const letter = fallback || label?.trim()?.charAt(0) || '?';
+  const assetUrl = import.meta.env.DEV && entry?.asset ? competitionLogoAssets[entry.asset] : null;
+  return `<span class="competition-brand-mark ${assetUrl ? 'has-logo' : ''}" aria-hidden="true">${assetUrl ? `<img src="${escapeHtml(assetUrl)}" alt="" loading="lazy" data-fallback="${escapeHtml(letter)}">` : escapeHtml(letter)}</span>`;
+}
+
 function sportsNavigationTemplate() {
-  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}" ${state.sportsFilter === id ? 'aria-current="page"' : ''}><span class="sports-nav-icon">${icon}</span><b>${t(label)}</b></button>`;
+  const filterButton = ({ id, label, icon }, nested = false) => `<button class="sports-nav-item ${nested ? 'nested' : ''} ${state.sportsFilter === id ? 'active' : ''}" type="button" data-sports-filter="${id}" aria-pressed="${state.sportsFilter === id}" ${state.sportsFilter === id ? 'aria-current="page"' : ''}><span class="sports-nav-icon">${nested ? competitionBrandMark(id, label, icon) : icon}</span><b>${t(label)}</b></button>`;
   const groupTemplate = (group) => {
     const expanded = state.expandedSports.includes(group.id);
     const groupActive = state.sportsFilter === group.id || group.children?.some(({ id }) => state.sportsFilter === id);
@@ -2633,20 +2696,20 @@ function mobileBetSlipTemplate() {
 }
 
 function sportsEventTemplate(event) {
+  const outcomes = outcomeKeysFor(event);
+  const outcomeHeader = (key) => key === 'home' ? 'Home' : key === 'away' ? 'Away' : 'Draw';
   return `<article class="sports-event ${event.status === 'live' ? 'is-live' : ''}">
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
     <div class="sports-event-head">
       <div><h2>${escapeHtml(event.home)} <span>vs.</span> ${escapeHtml(event.away)}</h2><p>${event.status === 'live' ? `<b><i></i>${escapeHtml(fixtureTimeLabel(event))}</b>` : escapeHtml(fixtureTimeLabel(event))} <span>·</span> ${escapeHtml(event.league)}</p></div>
     </div>
-    <div class="sports-market-labels"><span>${t('Match result')}</span><span>${t('Home')}</span><span>${t('Draw')}</span><span>${t('Away')}</span></div>
-    <div class="sports-event-market">
+    <div class="sports-market-labels"><span>${escapeHtml(event.marketLabel || 'Match result')}</span>${outcomes.map((key) => `<span>${t(outcomeHeader(key))}</span>`).join('')}</div>
+    <div class="sports-event-market ${outcomes.length === 2 ? 'two-way' : ''}">
       <div class="sports-matchup">
         <div>${participantBadge(event, 'home')}<strong>${escapeHtml(event.home)}</strong>${event.score ? `<em>${escapeHtml(event.score.split('–')[0] || '')}</em>` : ''}</div>
         <div>${participantBadge(event, 'away')}<strong>${escapeHtml(event.away)}</strong>${event.score ? `<em>${escapeHtml(event.score.split('–')[1] || '')}</em>` : ''}</div>
       </div>
-      ${oddsButton(event, 'home', true)}
-      ${oddsButton(event, 'draw', true)}
-      ${oddsButton(event, 'away', true)}
+      ${outcomes.map((key) => oddsButton(event, key, true)).join('')}
     </div>
     <div class="sports-event-foot"><span>${escapeHtml(oddsSourceLabel(event))}</span></div>
   </article>`;
@@ -2707,10 +2770,146 @@ function sportsTemplate() {
       <section class="sports-feed" aria-labelledby="sports-feed-title">
         ${sportsPillsTemplate()}
         <div class="sports-feed-heading"><div><span>${t('Sportsbook')}</span><h1 id="sports-feed-title">${t(title)}</h1></div><span>${filtered.length} ${t('events')}</span></div>
-        <div class="sports-event-list">${filtered.length ? filtered.map(sportsEventTemplate).join('') : `<div class="sports-empty"><h2>${t('No events available')}</h2><p>${t('Try another football filter.')}</p></div>`}</div>
+        ${filtered.length && filtered.every((event) => event.synthetic) ? '<p class="synthetic-data-notice" role="note">Demo fixtures and odds only · not real schedules or provider prices</p>' : ''}
+        <div class="sports-event-list">${filtered.length ? filtered.map(sportsEventTemplate).join('') : `<div class="sports-empty"><h2>${t('No events available')}</h2><p>Select another sport or competition.</p></div>`}</div>
       </section>
       ${sportsTicketTemplate(filtered)}
     </div>
+  </main>`;
+}
+
+const casinoShortcuts = [
+  { id: 'saved', label: 'Saved Games', icon: '▣' },
+  { id: 'following', label: 'Following', icon: '♥' },
+  { id: 'continue', label: 'Continue Playing', icon: 'Ⅱ▶' },
+  { id: 'for-you', label: 'Games For You', icon: '✦' },
+];
+
+// These are common casino game categories, not a claim that Rovva has access
+// to particular games or providers. The catalogue stays empty until entitlements exist.
+const casinoCategories = [
+  { id: 'slots', label: 'Slots', icon: '🎰' },
+  { id: 'live-casino', label: 'Live Casino', icon: '♠' },
+  { id: 'blackjack', label: 'Blackjack', icon: '🂡' },
+  { id: 'roulette', label: 'Roulette', icon: '🎡' },
+  { id: 'baccarat', label: 'Baccarat', icon: '♦' },
+  { id: 'poker', label: 'Poker', icon: '♣' },
+  { id: 'game-shows', label: 'Game Shows', icon: '★' },
+  { id: 'crash', label: 'Crash Games', icon: '↗' },
+  { id: 'instant-games', label: 'Instant Games', icon: '⚡' },
+];
+
+// Fictional, non-playable art/content used only to preview lobby density and card styling.
+const casinoDemoGames = [
+  { id: 'golden-nile', name: 'Golden Nile', category: 'slots', mark: 'NILE', symbol: '✦', art: 'nile' },
+  { id: 'safari-riches', name: 'Safari Riches', category: 'slots', mark: 'WILD', symbol: '♜', art: 'safari' },
+  { id: 'crystal-cascade', name: 'Crystal Cascade', category: 'slots', mark: 'GEMS', symbol: '◇', art: 'crystal' },
+  { id: 'fruit-frenzy', name: 'Fruit Frenzy', category: 'slots', mark: '777', symbol: '✹', art: 'fruit' },
+  { id: 'roulette-room', name: 'Roulette Room', category: 'roulette', mark: 'ROULETTE', symbol: '◉', art: 'roulette' },
+  { id: 'roulette-royale', name: 'Roulette Royale', category: 'roulette', mark: 'ROYAL', symbol: '◎', art: 'wheel' },
+  { id: 'blackjack-table', name: 'Blackjack Table', category: 'blackjack', mark: '21', symbol: '♠', art: 'blackjack' },
+  { id: 'blackjack-after-dark', name: 'Blackjack After Dark', category: 'blackjack', mark: '21', symbol: '♤', art: 'poker' },
+  { id: 'baccarat-lounge', name: 'Baccarat Lounge', category: 'baccarat', mark: 'BACCARAT', symbol: '♦', art: 'baccarat' },
+  { id: 'baccarat-gold', name: 'Baccarat Gold', category: 'baccarat', mark: 'GOLD', symbol: '♦', art: 'nile' },
+  { id: 'poker-night', name: 'Poker Night', category: 'poker', mark: 'POKER', symbol: '♣', art: 'poker' },
+  { id: 'classic-poker', name: 'Classic Poker', category: 'poker', mark: 'TABLE', symbol: '♣', art: 'blackjack' },
+  { id: 'lucky-wheel', name: 'Lucky Wheel', category: 'game-shows', mark: 'SPIN', symbol: '✺', art: 'wheel' },
+  { id: 'golden-game-show', name: 'Golden Game Show', category: 'game-shows', mark: 'BONUS', symbol: '✦', art: 'fruit' },
+  { id: 'crash-flight', name: 'Crash Flight', category: 'crash', mark: 'UP', symbol: '↗', art: 'crash' },
+  { id: 'rocket-rise', name: 'Rocket Rise', category: 'crash', mark: 'RUSH', symbol: '➶', art: 'crystal' },
+  { id: 'plinko-fall', name: 'Plinko Fall', category: 'instant-games', mark: 'DROP', symbol: '⋱', art: 'plinko' },
+  { id: 'mines-and-gems', name: 'Mines & Gems', category: 'instant-games', mark: 'PICK', symbol: '◇', art: 'nile' },
+  { id: 'live-blackjack', name: 'Live Blackjack', category: 'live-casino', mark: 'LIVE TABLE', symbol: '♛', art: 'live' },
+  { id: 'live-roulette', name: 'Live Roulette', category: 'live-casino', mark: 'LIVE TABLE', symbol: '◉', art: 'roulette' },
+];
+
+const casinoDemoCollections = {
+  saved: ['golden-nile', 'roulette-room', 'poker-night', 'plinko-fall'],
+  following: ['safari-riches', 'blackjack-table', 'live-blackjack', 'baccarat-lounge'],
+  continue: ['crash-flight', 'fruit-frenzy', 'live-roulette', 'lucky-wheel'],
+  'for-you': ['crystal-cascade', 'golden-game-show', 'rocket-rise', 'baccarat-gold', 'classic-poker', 'mines-and-gems'],
+};
+
+function casinoDemoGameCard(game) {
+  const categoryLabel = casinoCategories.find(({ id }) => id === game.category)?.label || 'Casino';
+  return `<button class="casino-game-card" type="button" data-casino-game="${escapeHtml(game.id)}" aria-label="Preview ${escapeHtml(game.name)} demo concept" aria-haspopup="dialog">
+    <div class="casino-game-art casino-art-${escapeHtml(game.art)}" aria-hidden="true"><span class="casino-game-demo-badge">UI DEMO</span><span class="casino-game-art-mark">${escapeHtml(game.mark)}</span><span class="casino-game-art-symbol">${escapeHtml(game.symbol)}</span></div>
+    <div class="casino-game-meta"><div><h3>${escapeHtml(game.name)}</h3><span>${escapeHtml(categoryLabel)}</span></div><span class="casino-game-info" aria-hidden="true">i</span></div>
+  </button>`;
+}
+
+function casinoPreviewTemplate(game) {
+  if (!game) return '';
+  const categoryLabel = casinoCategories.find(({ id }) => id === game.category)?.label || 'Casino';
+  return `<div class="casino-preview-overlay" data-casino-preview-overlay>
+    <section class="casino-preview-modal" role="dialog" aria-modal="true" aria-labelledby="casino-preview-title" aria-describedby="casino-preview-description">
+      <button class="casino-preview-close" type="button" data-casino-preview-close aria-label="Close game preview">×</button>
+      <div class="casino-preview-art casino-game-art casino-art-${escapeHtml(game.art)}" aria-hidden="true"><span class="casino-game-demo-badge">UI DEMO</span><span class="casino-game-art-mark">${escapeHtml(game.mark)}</span><span class="casino-game-art-symbol">${escapeHtml(game.symbol)}</span></div>
+      <div class="casino-preview-copy"><span class="casino-preview-kicker">CASINO LOBBY CONCEPT · ${escapeHtml(categoryLabel.toUpperCase())}</span><h2 id="casino-preview-title">${escapeHtml(game.name)}</h2><p id="casino-preview-description">This is a clickable visual mockup to preview a casino game detail view. No game is connected, and nothing can be played or wagered.</p><div class="casino-preview-status"><span aria-hidden="true">i</span> Demo concept only · no provider connected</div><button class="casino-preview-done" type="button" data-casino-preview-close>Close preview</button></div>
+    </section>
+  </div>`;
+}
+
+function casinoFilterPanelTemplate(category) {
+  if (!state.casinoFilterPanelOpen) return '';
+  const filterLink = ({ id, label, icon }) => `<a class="casino-nav-item ${category === id ? 'active' : ''}" href="/casino?category=${encodeURIComponent(id)}" data-link ${category === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span><b>${escapeHtml(label)}</b></a>`;
+  return `<div class="sports-filter-overlay casino-filter-overlay" data-casino-filter-overlay>
+    <section class="sports-filter-panel casino-filter-panel" role="dialog" aria-modal="true" aria-labelledby="casino-filter-title">
+      <header><span></span><h2 id="casino-filter-title">Casino</h2><button type="button" data-casino-filter-close aria-label="Close casino filters">×</button></header>
+      <div class="sports-filter-panel-scroll">
+        <div class="sports-filter-main casino-filter-main" aria-label="Your games">${casinoShortcuts.map(filterLink).join('')}</div>
+        <div class="sports-filter-panel-divider"></div>
+        <h3>Casino games</h3>
+        <div class="casino-filter-list">${filterLink({ id: 'all-games', label: 'All Games', icon: '◈' })}${casinoCategories.map(filterLink).join('')}</div>
+      </div>
+    </section>
+  </div>`;
+}
+
+function casinoTemplate() {
+  const category = new URLSearchParams(window.location.search).get('category') || 'all-games';
+  const shortcut = casinoShortcuts.find((item) => item.id === category);
+  const selectedCategory = casinoCategories.find((item) => item.id === category);
+  const title = shortcut?.label || selectedCategory?.label || 'All Games';
+  const collectionIds = casinoDemoCollections[category];
+  const demoGames = collectionIds
+    ? casinoDemoGames.filter((game) => collectionIds.includes(game.id))
+    : selectedCategory
+      ? casinoDemoGames.filter((game) => game.category === selectedCategory.id)
+      : casinoDemoGames;
+  const catalogueContent = collectionIds
+    ? `<section class="casino-game-section"><header><div><span>DEMO COLLECTION</span><h2>${escapeHtml(title)} concepts</h2></div><small>${demoGames.length} sample cards</small></header><div class="casino-game-grid">${demoGames.map(casinoDemoGameCard).join('')}</div></section>`
+    : category === 'all-games'
+      ? `<section class="casino-game-section"><header><div><span>LOBBY PREVIEW</span><h2>Featured concepts</h2></div><small>Illustrative cards</small></header><div class="casino-game-grid casino-featured-grid">${casinoDemoGames.slice(0, 4).map(casinoDemoGameCard).join('')}</div></section><section class="casino-game-section"><header><div><span>EXPLORE FORMATS</span><h2>More game concepts</h2></div><small>${casinoDemoGames.length - 4} concepts</small></header><div class="casino-game-grid">${casinoDemoGames.slice(4).map(casinoDemoGameCard).join('')}</div></section>`
+      : demoGames.length
+        ? `<section class="casino-game-section"><header><div><span>LOBBY PREVIEW</span><h2>${escapeHtml(title)} concepts</h2></div><small>${demoGames.length} illustrative ${demoGames.length === 1 ? 'card' : 'cards'}</small></header><div class="casino-game-grid">${demoGames.map(casinoDemoGameCard).join('')}</div></section>`
+        : `<div class="casino-empty casino-shortcut-empty"><div class="casino-empty-mark" aria-hidden="true">♠</div><h2>No demo cards in this category</h2><p>This category is shown for layout preview. Its catalogue depends on the games a future provider actually supplies.</p></div>`;
+  const sidebarLink = ({ id, label, icon }) => `<a class="casino-nav-item ${category === id ? 'active' : ''}" href="/casino?category=${encodeURIComponent(id)}" data-link ${category === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span><b>${escapeHtml(label)}</b></a>`;
+  const quickCategories = [{ id: 'all-games', label: 'All Games', icon: '◈' }, ...casinoCategories];
+  const mobileQuickFilters = quickCategories.slice(0, 5);
+  return `<main id="main-content" class="shell-width casino-page">
+    <div class="casino-layout">
+      <aside class="casino-navigation" aria-label="Casino navigation">
+        <nav class="casino-shortcuts" aria-label="Your games">${casinoShortcuts.map(sidebarLink).join('')}</nav>
+        <div class="casino-nav-divider"></div>
+        <h2 class="casino-nav-heading">Casino games</h2>
+        <nav class="casino-categories" aria-label="Casino game categories">
+          <a class="casino-nav-item ${category === 'all-games' ? 'active' : ''}" href="/casino" data-link ${category === 'all-games' ? 'aria-current="page"' : ''}><span aria-hidden="true">◈</span><b>All Games</b></a>
+          ${casinoCategories.map(sidebarLink).join('')}
+        </nav>
+      </aside>
+      <section class="casino-catalogue" aria-labelledby="casino-title">
+        <div class="sports-filter-bar casino-filter-bar" aria-label="Quick casino filters">
+          <div class="sports-filter-pills" role="tablist" aria-label="Casino categories">${mobileQuickFilters.map(({ id, label, icon }) => `<a class="sports-filter-pill ${category === id ? 'active' : ''}" href="${id === 'all-games' ? '/casino' : `/casino?category=${encodeURIComponent(id)}`}" data-link role="tab" aria-selected="${category === id}" ${category === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span><b>${escapeHtml(label)}</b></a>`).join('')}</div>
+          <button class="sports-filter-open" type="button" data-casino-filter-open aria-label="Open all casino filters" aria-expanded="${state.casinoFilterPanelOpen}"><i></i><i></i><i></i></button>
+        </div>
+        <header class="casino-heading"><div><span>CASINO · LOBBY CONCEPT</span><h1 id="casino-title">${escapeHtml(title)}</h1></div><span class="casino-status">No provider connected</span></header>
+        <p class="casino-demo-notice" role="note"><strong>UI preview only</strong><span>These fictional cards show how a casino lobby could look. They are not real provider games and cannot be opened or played.</span></p>
+        ${catalogueContent}
+      </section>
+    </div>
+    ${casinoPreviewTemplate(casinoDemoGames.find((game) => game.id === state.casinoPreviewId))}
+    ${casinoFilterPanelTemplate(category)}
   </main>`;
 }
 
@@ -3904,14 +4103,123 @@ function groupDetailTemplate(groupId) {
 }
 
 function infoTemplate(type) {
+  if (type === '/help') return helpCenterTemplate();
   const content = {
     '/how-it-works': ['How the simulation works', 'Choose a synthetic event, add fixed decimal odds to a demo ticket, enter a fake stake and create a local receipt. No money moves.'],
     '/responsible-play': ['Responsible play', 'Rovva is being designed with limits, clear receipts, self-exclusion hooks and auditable controls as first-class requirements.'],
-    '/help': ['Help center', 'This prototype demonstrates navigation, market discovery and fake-money ticket creation.'],
     '/terms': ['Terms', 'Prototype terms will be replaced after qualified legal and regulatory review.'],
     '/privacy': ['Privacy', 'This prototype stores language, ticket selections and demo receipts locally in your browser.'],
   }[type] || ['Rovva', 'A fixed-odds sportsbook simulation.'];
   return `<main id="main-content" class="shell-width simple-page info-page"><section><span>Rovva</span><h1>${content[0]}</h1><p>${content[1]}</p><a href="/" data-link>${t('Back to home')}</a></section></main>`;
+}
+
+function helpCenterTemplate() {
+  const query = new URLSearchParams(window.location.search).get('q')?.trim().toLocaleLowerCase() || '';
+  const matches = topic => !query || `${topic.title} ${topic.description} ${topic.articles.map(([question, answer]) => `${question} ${answer}`).join(' ')}`.toLocaleLowerCase().includes(query);
+  const visibleTopics = helpTopics.filter(matches);
+  return `<main id="main-content" class="shell-width simple-page help-center-page">
+    <header class="help-center-hero"><span>ROVVA HELP CENTER</span><h1>How can we help?</h1><p>Choose a topic to find a dedicated guide for Rovva’s sportsbook preview.</p>
+      <form class="help-search" data-help-search-form role="search"><label for="help-search-input">Search help topics</label><div><span aria-hidden="true">⌕</span><input id="help-search-input" name="q" type="search" data-help-search value="${escapeHtml(new URLSearchParams(window.location.search).get('q') || '')}" placeholder="Search bets, transactions, account…" autocomplete="off"><button type="submit" aria-label="Search help">Search</button></div></form>
+    </header>
+    <section class="help-directory" aria-labelledby="help-directory-title"><div class="help-section-heading"><div><span>HELP TOPICS</span><h2 id="help-directory-title">Browse by topic</h2></div><small data-help-topic-count aria-live="polite">${visibleTopics.length} ${visibleTopics.length === 1 ? 'topic' : 'topics'}</small></div>
+      <div class="help-topic-grid">${helpTopics.map(topic => `<a href="/help/${topic.id}" data-link data-help-topic-card data-help-search-text="${escapeHtml(`${topic.title} ${topic.description} ${topic.articles.map(([question, answer]) => `${question} ${answer}`).join(' ')}`)}" class="help-topic-card" ${matches(topic) ? '' : 'hidden'}><span aria-hidden="true">${topic.icon}</span><div><strong>${topic.title}</strong><small>${topic.description}</small><em>${topic.articles.length} articles <b>›</b></em></div></a>`).join('')}</div><p class="help-directory-empty" data-help-empty ${visibleTopics.length ? 'hidden' : ''}>No help topics match that search. Try another word or browse all topics.</p>
+    </section>
+    <section class="help-contact-banner"><div><span>NEED MORE HELP?</span><h2>Contact Rovva support</h2><p>Send a request and keep a clear record of what you asked about.</p></div><div class="help-banner-actions"><a class="help-secondary-button" href="/help/requests" data-link>My requests</a><a class="help-primary-button" href="/help/contact" data-link>Contact support <b>→</b></a></div></section>
+    <p class="help-demo-disclosure">Rovva preview · Sports, wallet, and casino information on these pages may be synthetic. Support requests are customer records only and do not change financial or betting records.</p>
+  </main>`;
+}
+
+const helpTopics = [
+  { id: 'bets', icon: '🎟️', title: 'My bets', description: 'Bet tickets, references, statuses, and results.', articles: [
+    ['Find a bet and its reference', 'Open My Bets from your account menu or portfolio. Open a ticket to see its Rovva reference, selections, accepted demo odds, stake, and recorded status. The reference helps identify the exact ticket in this preview.'],
+    ['Understand ticket statuses', 'A ticket’s status is the status recorded by this Rovva preview. Open and live tickets have not been shown as settled. Won, lost, void, or other final labels in this demo do not represent a supplier-confirmed real-money result.'],
+    ['A bet is missing from My Bets', 'Confirm you are signed into the same development account that created the demo ticket. If the account differs, its history can differ too. This preview is not a production account or cross-device history service.'],
+    ['A bet looks pending or its result is unclear', 'Keep the displayed bet reference and check My Bets again. Do not place another bet to resolve an uncertain submission. If you still need help, include the exact bet reference in a support request.'],
+    ['Accepted odds and price changes', 'The ticket displays the accepted demo odds saved with that ticket. A future sportsbook supplier must define its authoritative acceptance response, reference, and any re-offer behavior.'],
+    ['Settlement, voids, and corrections', 'The preview may show synthetic settlement labels. It is not authoritative for a real sportsbook result. Supplier rules, finality, correction history, and customer dispute handling remain to be agreed.'],
+    ['Can a placed bet be changed or cancelled?', 'This preview does not provide a customer bet-editing service. Whether a real bet can be changed, cancelled, or cashed out depends on the eventual operator rules and supplier capabilities.'],
+  ] },
+  { id: 'wallet', icon: '◫', title: 'Wallet and transactions', description: 'Demo balance, deposits, withdrawals, and receipts.', articles: [
+    ['Is the Rovva balance real money?', 'No. This local preview uses fake ETB for product testing. It does not represent funds held by Rovva, a bank, or a payment provider.'],
+    ['Find a transaction and receipt', 'Open My Bets and choose Wallet to view demo activity. Open a row for its Rovva transaction ID, recorded status, timestamps, and any available provider reference.'],
+    ['Why is a transaction pending?', 'A pending label means the local record is not shown as final in this preview. It does not prove that a provider or bank has completed a payment. Keep the transaction ID available and do not assume a displayed pending record is settled.'],
+    ['Are deposits and withdrawals live?', 'No real-money deposit or withdrawal is available from this preview. Test screens and test-mode checkout do not mean live payment processing is ready.'],
+    ['What does a provider reference mean?', 'A provider reference can help identify a request with that provider. By itself, it is not proof of provider verification, bank settlement, or a final wallet movement.'],
+    ['What if my wallet amount looks wrong?', 'Open the transaction receipt and note its Rovva transaction ID and displayed status. Include that exact ID in a support request so the issue can be investigated without changing the record.'],
+  ] },
+  { id: 'account', icon: '◎', title: 'Account and access', description: 'Sign-in, account data, and privacy basics.', articles: [
+    ['Why does My Bets or Wallet ask me to sign in?', 'These pages show account-associated demo records. Sign in to see the records for the active development account.'],
+    ['Why do I see a different balance or history?', 'The preview can use different local demo accounts or isolated demo runs. Check that you are in the expected preview and signed into the expected account before comparing records.'],
+    ['Will demo records follow me to another device?', 'Cross-device persistence, production account recovery, and account history are not established by this preview.'],
+    ['How do I get account access help?', 'Use Contact support and describe the access problem without sending passwords, payment credentials, or one-time codes.'],
+  ] },
+  { id: 'sports', icon: '⚽', title: 'Sports and events', description: 'Sports catalogue, event pages, and displayed markets.', articles: [
+    ['Are fixtures, scores, and odds live?', 'This multi-sport preview uses synthetic fixtures and mock odds. It is for reviewing Rovva’s customer interface and is not a connected sportsbook supplier feed.'],
+    ['Why is a market or selection unavailable?', 'A selection can be unavailable in the demo data or current preview state. That does not indicate a real bookmaker’s market suspension or availability.'],
+    ['Where can I see my selected bet?', 'Selections before submission appear in the bet slip. A ticket appears in My Bets only after the demo flow records it as accepted.'],
+    ['Who controls real odds and results?', 'That depends on the contracted sportsbook supplier and written operating agreement. Rovva has not connected a supplier in this preview.'],
+    ['Why do competition or team logos differ?', 'The preview uses locally mapped artwork where available and fallbacks otherwise. Supplier feeds may use different identifiers; production mapping requires the supplier’s catalogue and agreed asset rights.'],
+  ] },
+  { id: 'casino', icon: '♛', title: 'Casino', description: 'What is and is not available in the casino preview.', articles: [
+    ['Can I play a casino game for real?', 'No. The current casino area is a visual product preview. It is not connected to a casino supplier and does not create real game sessions, rounds, or winnings.'],
+    ['Are the displayed casino games real provider titles?', 'The current tiles are demonstration content, not proof that Rovva has licensed or integrated those games. A provider catalogue and content rights have not been established.'],
+    ['Where will I see casino round history?', 'There is no provider-backed casino round history in the current preview. A future integration needs round references, session recovery, and provider evidence before Rovva can show authoritative history or investigate a round.'],
+  ] },
+  { id: 'responsible-play', icon: '◈', title: 'Responsible play', description: 'Preview limits and future account protections.', articles: [
+    ['Is this a real-money gambling service?', 'No. Rovva is currently a fake-money product preview. Do not deposit or wager real money through this preview.'],
+    ['Are real-money play limits available?', 'No real-money gambling controls are active in this preview. Account eligibility, limits, exclusions, and enforcement must be designed and verified before any real-money launch.'],
+    ['What should I do if gambling is affecting me?', 'Do not use this demo as a gambling service. For a real gambling concern, contact a qualified support service available in your location. Rovva has not established a staffed gambling-support service through this preview.'],
+  ] },
+  { id: 'technical', icon: '⌁', title: 'Technical help', description: 'Loading, browser, and preview issues.', articles: [
+    ['A page is stuck loading', 'Refresh the local preview. If it continues, note which page you were on and what you were trying to do. This demo does not send diagnostic information to a support team.'],
+    ['Why does the app say it cannot connect?', 'The preview UI and its local demo API run as separate services. If the API is stopped or unreachable, account and sports data may not load.'],
+    ['Does this preview support every phone or browser?', 'The interface is designed to adapt to smaller screens, but this preview is not a guarantee of production device support.'],
+  ] },
+];
+
+function helpTopicTemplate(topicId) {
+  const topic = helpTopics.find(item => item.id === topicId);
+  if (!topic) return notFoundTemplate();
+  const activity = topic.id === 'bets' ? '<a href="/my-bets" data-link>Open My Bets <b>›</b></a>'
+    : topic.id === 'wallet' ? '<a href="/my-bets?tab=wallet" data-link>Open Wallet activity <b>›</b></a>' : '';
+  return `<main id="main-content" class="shell-width simple-page help-topic-page">
+    <a class="help-back-link" href="/help" data-link>← Help Center</a>
+    <header class="help-topic-hero"><span>${topic.icon} &nbsp; ROVVA HELP</span><h1>${topic.title}</h1><p>${topic.description} This guide describes the current Rovva preview.</p></header>
+    <div class="help-topic-layout"><section class="help-topic-articles" aria-label="${topic.title} help articles">${topic.articles.map(([question, answer], index) => `<article class="help-guide-article"><span class="help-guide-index">${String(index + 1).padStart(2, '0')}</span><div><h2>${question}</h2><p>${answer}</p></div></article>`).join('')}</section>
+      <aside class="help-topic-aside"><section><span>RELATED</span><h2>Open your records</h2><p>Review the demo information associated with your account.</p>${activity}<a href="/help/requests" data-link>View support requests <b>›</b></a><a href="/help" data-link>Browse all help topics <b>›</b></a></section><section class="help-contact-card"><span>NEED MORE HELP?</span><h2>Contact support</h2><p>Send a customer-owned request with the relevant reference if you have one.</p><a class="help-primary-button" href="/help/contact" data-link>Contact support <b>→</b></a></section></aside>
+    </div><p class="help-demo-disclosure">Preview information only · Support records do not change financial or betting records.</p>
+  </main>`;
+}
+
+const supportStatusLabel = { submitted: 'Submitted', in_review: 'In review', needs_information: 'Needs information', resolved: 'Resolved' };
+const supportTopicLabel = { bet: 'Bet', wallet: 'Wallet', account: 'Account', technical: 'Technical', responsible_play: 'Responsible play', casino: 'Casino', other: 'Other' };
+
+function supportRequestRow(request) {
+  return `<a class="help-request-row" href="/help/requests/${encodeURIComponent(request.id)}" data-link><span class="help-request-icon">${request.topic === 'bet' ? '🎟️' : request.topic === 'wallet' ? '◫' : '◎'}</span><span class="help-request-main"><strong>${escapeHtml(supportTopicLabel[request.topic] || 'Support')} · ${escapeHtml(request.reason)}</strong><small>${escapeHtml(formatFullTimestamp(request.createdAt))} · ${escapeHtml(request.id)}</small></span><span class="help-request-status help-request-status-${escapeHtml(request.status)}">${escapeHtml(supportStatusLabel[request.status] || request.status)}</span><b aria-hidden="true">›</b></a>`;
+}
+
+function helpRequestsTemplate() {
+  if (!state.user) return `<main id="main-content" class="shell-width simple-page help-contact-page"><a class="help-back-link" href="/help" data-link>← Help Center</a><section class="help-contact-form-card"><span>ROVVA SUPPORT</span><h1>Sign in to view requests</h1><p>Your support history is private to your Rovva account.</p><a class="help-primary-button" href="/login" data-link>Sign in <b>→</b></a></section></main>`;
+  const content = state.supportRequestsStatus === 'loading' ? '<p class="help-request-empty">Loading your support requests…</p>' : state.supportRequestsStatus === 'error' ? `<p class="help-request-empty" role="alert">${escapeHtml(state.supportRequestsError)} <button type="button" data-retry-support>Try again</button></p>` : state.supportRequests.length ? `<div class="help-request-list">${state.supportRequests.map(supportRequestRow).join('')}</div>` : '<p class="help-request-empty">You have not submitted a support request yet.</p>';
+  return `<main id="main-content" class="shell-width simple-page help-requests-page"><a class="help-back-link" href="/help" data-link>← Help Center</a><header class="help-topic-hero"><span>ROVVA SUPPORT</span><h1>My support requests</h1><p>Private records for this account. A request is investigative only and never changes a bet or balance.</p></header><section class="help-requests-card">${content}<a class="help-primary-button" href="/help/contact" data-link>Contact support <b>→</b></a></section></main>`;
+}
+
+function helpRequestDetailTemplate(id) {
+  const request = state.supportRequests.find(item => item.id === id) || state.supportRequestDetail;
+  if (state.supportRequestsStatus === 'loading') return `<main id="main-content" class="shell-width simple-page help-contact-page"><a class="help-back-link" href="/help/requests" data-link>← My requests</a><section class="help-contact-form-card"><p>Loading request…</p></section></main>`;
+  if (!request) return notFoundTemplate();
+  return `<main id="main-content" class="shell-width simple-page help-request-detail"><a class="help-back-link" href="/help/requests" data-link>← My requests</a><section class="help-contact-form-card"><span>${escapeHtml(supportTopicLabel[request.topic] || 'ROVVA SUPPORT')}</span><h1>${escapeHtml(request.reason)}</h1><div class="help-request-detail-meta"><span class="help-request-status help-request-status-${escapeHtml(request.status)}">${escapeHtml(supportStatusLabel[request.status] || request.status)}</span><small>${escapeHtml(request.id)} · ${escapeHtml(formatFullTimestamp(request.createdAt))}</small></div><p class="help-request-message">${escapeHtml(request.message)}</p>${request.betId ? `<p class="help-request-reference"><strong>Bet reference</strong><code>${escapeHtml(request.betId)}</code></p>` : ''}${request.transactionId ? `<p class="help-request-reference"><strong>Transaction reference</strong><code>${escapeHtml(request.transactionId)}</code></p>` : ''}<p class="help-contact-notice">Rovva has recorded this request. Staff replies and assignment controls will be added in the support inbox phase.</p></section></main>`;
+}
+
+function helpContactTemplate() {
+  if (!state.user) return `<main id="main-content" class="shell-width simple-page help-contact-page"><a class="help-back-link" href="/help" data-link>← Help Center</a><section class="help-contact-form-card"><span>ROVVA SUPPORT</span><h1>Sign in to contact support</h1><p>Support requests are private to your Rovva account.</p><a class="help-primary-button" href="/login" data-link>Sign in <b>→</b></a></section></main>`;
+  return `<main id="main-content" class="shell-width simple-page help-contact-page"><a class="help-back-link" href="/help" data-link>← Help Center</a>
+    <section class="help-contact-form-card"><span>ROVVA SUPPORT</span><h1>Contact support</h1><p>Describe the issue clearly. Never include passwords, payment credentials, or one-time codes.</p>
+      <form data-support-form><label>Topic<select name="topic" required><option value="">Choose a topic</option><option value="bet">My bet</option><option value="wallet">Wallet or transaction</option><option value="account">Account access</option><option value="technical">Technical issue</option><option value="responsible_play">Responsible play</option><option value="casino">Casino</option><option value="other">Other</option></select></label><label>Reason<input name="reason" maxlength="80" required placeholder="What do you need help with?" /></label><label>Bet or transaction reference <small>(required for bet or wallet requests)</small><input name="reference" maxlength="160" placeholder="Optional Rovva reference" /></label><label>Message<textarea name="message" maxlength="4000" rows="7" required placeholder="Tell us what happened and what you need help with"></textarea></label><button type="submit" class="help-primary-button" ${state.supportSubmitting ? 'disabled' : ''}>${state.supportSubmitting ? 'Sending…' : 'Send support request'} <b>→</b></button></form>
+      ${state.supportNotice ? `<p class="help-contact-notice help-contact-success" role="status">${escapeHtml(state.supportNotice)} <a href="/help/requests" data-link>View my requests</a></p>` : ''}
+      <p class="help-contact-notice" role="note">Support records are investigative only. Submitting a request does not change your wallet, bet, or payment status.</p>
+    </section>
+  </main>`;
 }
 
 function notFoundTemplate() {
@@ -3941,6 +4249,11 @@ function demoStatePageTemplate() {
 function routeTemplate() {
   const path = currentPath();
   if (path === '/demo/states') return demoStatePageTemplate();
+  if (path === '/help') return helpCenterTemplate();
+  if (path === '/help/contact') return helpContactTemplate();
+  if (path === '/help/requests') return helpRequestsTemplate();
+  if (path.startsWith('/help/requests/')) return helpRequestDetailTemplate(decodeURIComponent(path.split('/').pop()));
+  if (path.startsWith('/help/')) return helpTopicTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/search') return searchTemplate();
   if (path.startsWith('/event/')) return eventTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/login' || path === '/signup') return authTemplate(path.slice(1));
@@ -3971,7 +4284,8 @@ function routeTemplate() {
     return memberProfileTemplate(decodeURIComponent(parts[2]), decodeURIComponent(parts[3] || ''));
   }
   if (path === '/social') return socialTemplate();
-  if (['/how-it-works', '/responsible-play', '/help', '/terms', '/privacy'].includes(path)) return infoTemplate(path);
+  if (['/how-it-works', '/responsible-play', '/terms', '/privacy'].includes(path)) return infoTemplate(path);
+  if (path === '/casino') return casinoTemplate();
   if (['/sports', '/sports/live', '/sports/football', '/football', '/live'].includes(path)) return sportsTemplate();
   if (['/', '/ethiopia', '/popular'].includes(path)) return homeTemplate();
   return notFoundTemplate();
@@ -4335,7 +4649,7 @@ function render(preserveScroll = true) {
   document.title = `Rovva — ${currentPath() === '/' ? 'Sports, made clearer' : currentPath().slice(1).replaceAll('-', ' ')}`;
   let page = '';
   try {
-    page = state.dataStatus === 'ready' ? routeTemplate() : '';
+    page = state.dataStatus === 'ready' || currentPath() === '/casino' ? routeTemplate() : '';
   } catch (error) {
     console.error('Rovva render error', error);
     state.dataStatus = 'error';
@@ -4367,10 +4681,10 @@ function render(preserveScroll = true) {
       app.insertAdjacentHTML('afterbegin', '<div class="offline-banner" role="alert">Saved bet attempt needs review. New submissions are blocked until recovery is available.</div>');
     }
   }
-  if (state.betAttemptNotice?.owner === state.user?.id) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">${escapeHtml(state.betAttemptNotice.message)} ${state.betAttemptNotice.accepted ? '<button type="button" data-view-recovered-bet>View My Bets</button>' : ''}<button type="button" data-dismiss-bet-attempt aria-label="Dismiss bet update">×</button></div>`);
+  if (state.betAttemptNotice && state.betAttemptNotice.owner === state.user?.id) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">${escapeHtml(state.betAttemptNotice.message)} ${state.betAttemptNotice.accepted ? '<button type="button" data-view-recovered-bet>View My Bets</button>' : ''}<button type="button" data-dismiss-bet-attempt aria-label="Dismiss bet update">×</button></div>`);
   document.body.classList.toggle('mobile-slip-ready', Boolean(state.selected.length));
   document.body.classList.toggle('squad-workspace-active', currentPath().startsWith('/social/group/'));
-  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.betException) || Boolean(state.groupInviteOpen) || Boolean(state.shareComposer) || state.squadInviteOpen || Boolean(state.squadFriendsOpen) || Boolean(state.groupInviteSheetOpen) || Boolean(state.positionSharingPickerOpen) || Boolean(state.squadNameEditorOpen));
+  document.body.classList.toggle('modal-open', state.authModalOpen || state.paymentModalOpen || state.betReviewOpen || state.mobileSlipOpen || state.sportsFilterPanelOpen || Boolean(state.receipt) || Boolean(state.transactionDetailId) || Boolean(state.casinoPreviewId) || state.casinoFilterPanelOpen || Boolean(state.betException) || Boolean(state.groupInviteOpen) || Boolean(state.shareComposer) || state.squadInviteOpen || Boolean(state.squadFriendsOpen) || Boolean(state.groupInviteSheetOpen) || Boolean(state.positionSharingPickerOpen) || Boolean(state.squadNameEditorOpen));
   setupRail();
   setupShelves();
   setupFeaturedAnimation();
@@ -4408,6 +4722,7 @@ function render(preserveScroll = true) {
   if (state.positionSharingPickerOpen) requestAnimationFrame(() => document.querySelector('[data-position-sharing-option].active')?.focus());
   if (state.squadNameEditorOpen) requestAnimationFrame(() => document.querySelector('[data-squad-name-form] input')?.focus());
   if (state.shareComposer) requestAnimationFrame(() => document.querySelector('[data-share-composer-close]')?.focus());
+  if (state.user?.id && (currentPath() === '/help/requests' || currentPath().startsWith('/help/requests/')) && state.supportRequestsStatus === 'idle') void loadSupportRequests();
   if (preserveScroll) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
@@ -4490,6 +4805,36 @@ async function placeCurrentBet({ recover = false } = {}) {
 }
 
 app.addEventListener('click', async (event) => {
+  if (event.target.closest('[data-casino-filter-open]')) {
+    state.casinoFilterPanelOpen = true;
+    render();
+    app.querySelector('[data-casino-filter-close]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest('[data-casino-filter-close]') || event.target.matches('[data-casino-filter-overlay]')) {
+    state.casinoFilterPanelOpen = false;
+    render();
+    app.querySelector('[data-casino-filter-open]')?.focus({ preventScroll: true });
+    return;
+  }
+  const casinoGame = event.target.closest('[data-casino-game]');
+  if (casinoGame) {
+    state.casinoPreviewId = casinoGame.dataset.casinoGame;
+    render();
+    app.querySelector('[data-casino-preview-close]')?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest('[data-casino-preview-close]') || event.target.matches('[data-casino-preview-overlay]')) {
+    const previousGameId = state.casinoPreviewId;
+    state.casinoPreviewId = null;
+    render();
+    if (previousGameId) app.querySelector(`[data-casino-game="${CSS.escape(previousGameId)}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.target.closest('[data-retry-support]')) {
+    void loadSupportRequests();
+    return;
+  }
   if (event.target.closest('[data-resume-bet]')) { await placeCurrentBet({ recover: true }); return; }
   if (event.target.closest('[data-cancel-bet-attempt]')) {
     const owner = state.user?.id;
@@ -4864,7 +5209,9 @@ app.addEventListener('click', async (event) => {
         }
         const result = await createChapaTestWithdrawal({ amount, bankSlug, accountName, accountNumber, idempotencyKey });
         state.paymentBusy = false;
-        state.paymentNotice = result.intent.status === 'success'
+        state.paymentNotice = result.reconciliationRequired || result.intent.reconciliationRequired
+          ? 'This test payout is under review. Any reserved amount remains held until the payment is resolved.'
+          : result.intent.status === 'success'
           ? `Chapa verified the test payout. ETB ${amount.toFixed(2)} was debited from the fake Rovva wallet; no real payout occurred.`
           : result.intent.status === 'failed'
             ? 'Chapa test payout failed. The reserved fake-wallet amount has been released.'
@@ -4896,7 +5243,9 @@ app.addEventListener('click', async (event) => {
         const result = await getChapaWithdrawalStatus(txRef);
         state.paymentBusy = false;
         state.paymentPendingTxRef = result.intent.status === 'pending' ? txRef : '';
-        state.paymentNotice = result.intent.status === 'success'
+        state.paymentNotice = result.reconciliationRequired || result.intent.reconciliationRequired
+          ? 'This test transfer is under review. Any reserved amount remains held until the payment is resolved.'
+          : result.intent.status === 'success'
           ? 'Chapa test transfer verified. The fake Rovva wallet was updated; no real payout occurred.'
           : result.intent.status === 'failed'
             ? 'Chapa test transfer failed. The reserved fake-wallet amount has been released.'
@@ -5894,6 +6243,19 @@ function sendTypingPing(eventId) {
 }
 
 app.addEventListener('input', (event) => {
+  if (event.target.matches?.('[data-help-search]')) {
+    const query = event.target.value.trim().toLocaleLowerCase();
+    const cards = [...app.querySelectorAll('[data-help-topic-card]')];
+    let visibleCount = 0;
+    for (const card of cards) {
+      card.hidden = Boolean(query) && !card.dataset.helpSearchText.toLocaleLowerCase().includes(query);
+      if (!card.hidden) visibleCount += 1;
+    }
+    const count = app.querySelector('[data-help-topic-count]');
+    if (count) count.textContent = `${visibleCount} ${visibleCount === 1 ? 'topic' : 'topics'}`;
+    const empty = app.querySelector('[data-help-empty]');
+    if (empty) empty.hidden = visibleCount !== 0;
+  }
   if (event.target.matches?.('[data-payment-amount]')) {
     const originalValue = event.target.value;
     const cursor = event.target.selectionStart;
@@ -5951,6 +6313,51 @@ app.addEventListener('focusout', (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  if (event.target.matches('[data-support-form]')) {
+    event.preventDefault();
+    if (state.supportSubmitting || !state.user) return;
+    const form = event.target;
+    const values = new FormData(form);
+    const topic = values.get('topic')?.toString() || '';
+    const reason = values.get('reason')?.toString().trim() || '';
+    const message = values.get('message')?.toString().trim() || '';
+    const reference = values.get('reference')?.toString().trim() || '';
+    if (!topic || !reason || !message) {
+      state.supportNotice = 'Choose a topic and provide a reason and message.';
+      render();
+      return;
+    }
+    if ((topic === 'bet' || topic === 'wallet') && !reference) {
+      state.supportNotice = topic === 'bet' ? 'Add the bet reference so we can investigate the correct ticket.' : 'Add the transaction reference so we can investigate the correct record.';
+      render();
+      return;
+    }
+    const owner = state.user.id;
+    state.supportSubmitting = true;
+    state.supportNotice = '';
+    render();
+    createSupportRequest({ topic, reason, message, ...(topic === 'bet' && reference ? { betId: reference } : {}), ...(topic === 'wallet' && reference ? { transactionId: reference } : {}), sourcePage: currentPath(), locale: state.locale })
+      .then((request) => {
+        if (state.user?.id !== owner) return;
+        state.supportSubmitting = false;
+        state.supportNotice = `Request ${request.id} was submitted.`;
+        form.reset();
+        void loadSupportRequests();
+      })
+      .catch((error) => {
+        if (state.user?.id !== owner) return;
+        state.supportSubmitting = false;
+        state.supportNotice = error.message || 'The support request could not be submitted.';
+        render();
+      });
+    return;
+  }
+  if (event.target.matches('[data-help-search-form]')) {
+    event.preventDefault();
+    const query = new FormData(event.target).get('q')?.toString().trim() || '';
+    navigate(query ? `/help?q=${encodeURIComponent(query)}` : '/help');
+    return;
+  }
   if (event.target.matches('[data-match-chat-form]')) {
     event.preventDefault();
     if (!state.user) {
@@ -6224,6 +6631,19 @@ document.addEventListener('keydown', (event) => {
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     }
+  }
+  if (event.key === 'Escape' && state.casinoPreviewId) {
+    const previousGameId = state.casinoPreviewId;
+    state.casinoPreviewId = null;
+    render();
+    app.querySelector(`[data-casino-game="${CSS.escape(previousGameId)}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (event.key === 'Escape' && state.casinoFilterPanelOpen) {
+    state.casinoFilterPanelOpen = false;
+    render();
+    app.querySelector('[data-casino-filter-open]')?.focus({ preventScroll: true });
+    return;
   }
   if (event.key === 'Escape' && state.transactionDetailId) { state.transactionDetailId = null; render(); return; }
   if (event.key === 'Escape' && state.betException) { const returnPath = state.betExceptionReturnPath; state.betException = null; state.betExceptionReturnPath = null; if (returnPath && currentPath() !== returnPath) { navigate(returnPath); return; } render(); return; }

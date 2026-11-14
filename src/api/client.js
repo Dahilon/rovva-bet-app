@@ -54,6 +54,9 @@ async function request(path, options = {}) {
 }
 
 export const apiBaseUrl = API_BASE_URL;
+export const getReconciliationQueue = (params, signal) => request(`/api/operator/reconciliation/queue?${params}`, { signal, cache: 'no-store' });
+export const getPaymentInvestigation = (reference, signal) => request(`/api/operator/payments/investigation?reference=${encodeURIComponent(reference)}`, { signal, cache: 'no-store' });
+export const submitReconciliationCaseAction = (caseId, type, body, key, signal) => request(`/api/operator/reconciliation/${encodeURIComponent(caseId)}/${type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body), signal, cache: 'no-store' });
 export const getBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}`).then(payload => payload.operation);
 export const cancelBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}/cancel`, { method: 'POST' }).then(payload => payload.operation);
 export const listSimulatedPayments = () => request('/api/wallet/simulation/payments');
@@ -120,6 +123,28 @@ export async function getLedger() {
   const payload = await request('/api/wallet/ledger');
   if (!Array.isArray(payload?.ledger)) throw new Error('Backend returned an invalid ledger response.');
   return payload.ledger;
+}
+
+export async function createSupportRequest(body) {
+  const payload = await request('/api/support/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!payload?.request?.id) throw new Error('Backend returned an invalid support request response.');
+  return payload.request;
+}
+
+export async function getSupportRequests() {
+  const payload = await request('/api/support/requests');
+  if (!Array.isArray(payload?.requests)) throw new Error('Backend returned an invalid support requests response.');
+  return payload.requests;
+}
+
+export async function getSupportRequest(id) {
+  const payload = await request(`/api/support/requests/${encodeURIComponent(id)}`);
+  if (!payload?.request?.id) throw new Error('Backend returned an invalid support request response.');
+  return payload.request;
 }
 
 export async function createChapaDeposit({ amount, phoneNumber, idempotencyKey }) {

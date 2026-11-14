@@ -20,6 +20,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Staff investigations must never be served from the customer offline shell.
+  if (url.pathname.startsWith('/staff/') || url.pathname.startsWith('/api/')) return;
 
   // Hashed build files never change, so after the first visit they cost no data at all.
   if (url.pathname.startsWith('/assets/')) {

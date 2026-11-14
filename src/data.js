@@ -1,10 +1,11 @@
 import { shelves } from './data/fixtures.js';
+import { resolveRovvaCompetitionId } from './domain/competitionIdentity.js';
 
 export let events = [];
 export { shelves };
 
 export function setEvents(nextEvents) {
-  events = nextEvents.map((event) => ({ ...event, odds: { ...(event.odds || {}) } }));
+  events = nextEvents.map((event) => ({ ...event, rovvaCompetitionId: resolveRovvaCompetitionId(event), odds: { ...(event.odds || {}) } }));
   return events;
 }
 

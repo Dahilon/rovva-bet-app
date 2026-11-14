@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev:replay": "node scripts/dev-replay.mjs",
+    "dev:sports-demo": "node scripts/dev-sports-demo.mjs",
     "dev": "node scripts/dev-all.mjs",
     "dev:frontend": "vite --host 127.0.0.1",
     "test": "node --test",
+    "logos:import": "node scripts/import-competition-logos.mjs",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "budget": "node scripts/check-budgets.mjs",

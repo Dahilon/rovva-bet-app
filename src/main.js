@@ -1,6 +1,6 @@
 import './style.css';
 import { isSettledBetStatus, settlementReturn } from './domain/settlementReturn.js';
-import { cancelBetOperation, createSupportRequest, getBetOperation, getSupportRequest, getSupportRequests } from './api/client.js';
+import { cancelBetOperation, createSupportRequest, getBetOperation, getNotifications, getSupportRequest, getSupportRequests, markNotificationRead, postSupportRequestMessage } from './api/client.js';
 import { assertBetAttemptAction, canRecoverAcceptedAttempt, classifyBetOperation, createBetAttemptStore, resumeBetAttempt } from './domain/betAttempt.js';
 import { assertReviewedQuote } from './domain/quoteConsent.js';
 import { paymentSimulationEnabled, simulationModal, installPaymentSimulation } from './paymentSimulation.js';
@@ -313,6 +313,7 @@ const state = {
   user: savedSession?.id ? savedSession : null,
   accountMenuOpen: false,
   notificationsOpen: false,
+  notifications: [],
   paymentModalOpen: false,
   paymentMode: 'deposit',
   paymentMethod: 'telebirr',
@@ -334,6 +335,7 @@ const state = {
   supportRequestsError: '',
   supportNotice: '',
   supportSubmitting: false,
+  supportMessageSubmitting: false,
   betAttemptNotice: null,
   transactionFilter: 'all',
   transactionDetailId: null,
@@ -681,7 +683,7 @@ async function loadBackendAccount() {
   state.accountStatus = 'loading';
   state.accountError = '';
   try {
-    const [wallet, bets, ledger, simulation] = await Promise.all([getWallet(), getBets(), getLedger(), paymentSimulationEnabled ? listSimulatedPayments() : Promise.resolve({ payments: [] })]);
+    const [wallet, bets, ledger, simulation, notifications] = await Promise.all([getWallet(), getBets(), getLedger(), paymentSimulationEnabled ? listSimulatedPayments() : Promise.resolve({ payments: [] }), getNotifications()]);
     if (state.user?.id !== accountOwner) return;
     recoverAcceptedAttempt(accountOwner, bets);
     state.accountWallet = wallet;
@@ -693,6 +695,7 @@ async function loadBackendAccount() {
       method: 'Internal simulation', providerReference: payment.id, fee: 0, label: 'Simulated deposit · no balance change', unpostedSimulation: true,
     }));
     state.transactions = [...postedTransactions, ...unpostedSimulatedDeposits].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    state.notifications = notifications;
     if (state.user) state.user.balance = Number(wallet.balance);
     state.accountStatus = 'ready';
     void inspectSavedBetAttempt(accountOwner);
@@ -1622,12 +1625,10 @@ function themeOptionsTemplate() {
 }
 
 function notificationsMenuTemplate() {
+  const unread = state.notifications.filter(item => !item.readAt);
   return `<div class="notifications-menu" role="dialog" aria-label="Notifications">
-    <header><strong>Notifications</strong></header>
-    <div class="notifications-empty">
-      <h3>No notifications yet</h3>
-      <p>Bet settlements, group picks, and account activity show up here.</p>
-    </div>
+    <header><strong>Notifications</strong>${unread.length ? `<small>${unread.length} unread</small>` : ''}</header>
+    ${state.notifications.length ? `<div class="notifications-list">${state.notifications.map(item => `<a href="${item.requestId ? `/help/requests/${encodeURIComponent(item.requestId)}` : '/help'}" data-link data-notification-read="${escapeHtml(item.id)}" class="notification-row ${item.readAt ? '' : 'is-unread'}"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.body)}</small><em>${escapeHtml(formatFullTimestamp(item.createdAt))}</em></a>`).join('')}</div>` : `<div class="notifications-empty"><h3>No notifications yet</h3><p>Support replies and account activity show up here.</p></div>`}
   </div>`;
 }
 
@@ -4208,7 +4209,7 @@ function helpRequestDetailTemplate(id) {
   const request = state.supportRequests.find(item => item.id === id) || state.supportRequestDetail;
   if (state.supportRequestsStatus === 'loading') return `<main id="main-content" class="shell-width simple-page help-contact-page"><a class="help-back-link" href="/help/requests" data-link>← My requests</a><section class="help-contact-form-card"><p>Loading request…</p></section></main>`;
   if (!request) return notFoundTemplate();
-  return `<main id="main-content" class="shell-width simple-page help-request-detail"><a class="help-back-link" href="/help/requests" data-link>← My requests</a><section class="help-contact-form-card"><span>${escapeHtml(supportTopicLabel[request.topic] || 'ROVVA SUPPORT')}</span><h1>${escapeHtml(request.reason)}</h1><div class="help-request-detail-meta"><span class="help-request-status help-request-status-${escapeHtml(request.status)}">${escapeHtml(supportStatusLabel[request.status] || request.status)}</span><small>${escapeHtml(request.id)} · ${escapeHtml(formatFullTimestamp(request.createdAt))}</small></div><p class="help-request-message">${escapeHtml(request.message)}</p>${request.betId ? `<p class="help-request-reference"><strong>Bet reference</strong><code>${escapeHtml(request.betId)}</code></p>` : ''}${request.transactionId ? `<p class="help-request-reference"><strong>Transaction reference</strong><code>${escapeHtml(request.transactionId)}</code></p>` : ''}<p class="help-contact-notice">Rovva has recorded this request. Staff replies and assignment controls will be added in the support inbox phase.</p></section></main>`;
+  return `<main id="main-content" class="shell-width simple-page help-request-detail"><a class="help-back-link" href="/help/requests" data-link>← My requests</a><section class="help-contact-form-card"><span>${escapeHtml(supportTopicLabel[request.topic] || 'ROVVA SUPPORT')}</span><h1>${escapeHtml(request.reason)}</h1><div class="help-request-detail-meta"><span class="help-request-status help-request-status-${escapeHtml(request.status)}">${escapeHtml(supportStatusLabel[request.status] || request.status)}</span><small>${escapeHtml(request.id)} · ${escapeHtml(formatFullTimestamp(request.createdAt))}</small></div><p class="help-request-message">${escapeHtml(request.message)}</p>${request.betId ? `<p class="help-request-reference"><strong>Bet reference</strong><code>${escapeHtml(request.betId)}</code></p>` : ''}${request.transactionId ? `<p class="help-request-reference"><strong>Transaction reference</strong><code>${escapeHtml(request.transactionId)}</code></p>` : ''}<section class="help-message-thread"><h2>Conversation</h2>${(request.messages || []).length ? request.messages.map(message => `<article class="help-message help-message-${escapeHtml(message.authorType)}"><strong>${message.authorType === 'staff' ? 'Rovva support' : 'You'}</strong><small>${escapeHtml(formatFullTimestamp(message.createdAt))}</small><p>${escapeHtml(message.body)}</p></article>`).join('') : '<p class="help-request-empty">No replies yet.</p>'}<form data-support-message-form><label>Reply<textarea name="body" rows="4" maxlength="4000" required placeholder="Add information or reply to support"></textarea></label><button type="submit" class="help-primary-button" ${state.supportMessageSubmitting ? 'disabled' : ''}>${state.supportMessageSubmitting ? 'Sending…' : 'Send reply'} <b>→</b></button></form></section><p class="help-contact-notice">Messages are append-only records for this support request. They do not change your wallet, bets, or payment status.</p></section></main>`;
 }
 
 function helpContactTemplate() {
@@ -5465,6 +5466,12 @@ app.addEventListener('click', async (event) => {
     return;
   }
 
+  const notificationLink = event.target.closest('[data-notification-read]');
+  if (notificationLink) {
+    const notificationId = notificationLink.dataset.notificationRead;
+    const item = state.notifications.find(notification => notification.id === notificationId);
+    if (item && !item.readAt) { item.readAt = new Date().toISOString(); void markNotificationRead(notificationId).catch(() => { item.readAt = null; }); }
+  }
   const link = event.target.closest('[data-link]');
   if (link && link.origin === window.location.origin) {
     event.preventDefault();
@@ -6313,6 +6320,28 @@ app.addEventListener('focusout', (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  if (event.target.matches('[data-support-message-form]')) {
+    event.preventDefault();
+    if (state.supportMessageSubmitting || !state.user) return;
+    const body = new FormData(event.target).get('body')?.toString().trim() || '';
+    const requestId = currentPath().split('/').pop();
+    if (!body || !requestId) return;
+    const owner = state.user.id;
+    state.supportMessageSubmitting = true;
+    render();
+    postSupportRequestMessage(decodeURIComponent(requestId), body).then(() => {
+      if (state.user?.id !== owner) return;
+      state.supportMessageSubmitting = false;
+      state.supportRequestDetail = null;
+      void loadSupportRequests();
+    }).catch(error => {
+      if (state.user?.id !== owner) return;
+      state.supportMessageSubmitting = false;
+      state.supportNotice = error.message || 'The reply could not be sent.';
+      render();
+    });
+    return;
+  }
   if (event.target.matches('[data-support-form]')) {
     event.preventDefault();
     if (state.supportSubmitting || !state.user) return;

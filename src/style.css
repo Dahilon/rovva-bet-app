@@ -237,6 +237,14 @@ img, svg { display:block; max-width:100%; }
 .notifications-menu { position:absolute; right:0; top:48px; z-index:80; width:340px; border:1px solid var(--border-subtle); border-radius:18px; background:var(--surface-menu); box-shadow:var(--shadow-menu); overflow:hidden; }
 .notifications-menu>header { padding:16px 18px; border-bottom:1px solid var(--border-faint); }
 .notifications-menu>header strong { font-size:16px; }
+.notifications-menu>header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.notifications-menu>header small { color:var(--accent-light); font-size:10px; }
+.notifications-list { display:grid; max-height:360px; overflow:auto; }
+.notification-row { display:grid; gap:5px; padding:13px 18px; border-bottom:1px solid var(--border-faint); color:var(--text-secondary); text-decoration:none; }
+.notification-row:hover,.notification-row.is-unread { background:var(--surface-raised); }
+.notification-row strong { color:var(--text-primary); font-size:12px; }
+.notification-row small { color:var(--text-secondary); font-size:11px; line-height:1.45; }
+.notification-row em { color:var(--text-tertiary); font-size:9px; font-style:normal; }
 .notifications-empty { display:grid; justify-items:center; gap:8px; padding:48px 28px; text-align:center; }
 .notifications-empty h3 { margin:0; font-size:15px; }
 .notifications-empty p { margin:0; color:var(--text-tertiary); font-size:13px; line-height:1.5; }

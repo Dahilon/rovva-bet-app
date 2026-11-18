@@ -57,6 +57,10 @@ export const apiBaseUrl = API_BASE_URL;
 export const getReconciliationQueue = (params, signal) => request(`/api/operator/reconciliation/queue?${params}`, { signal, cache: 'no-store' });
 export const getPaymentInvestigation = (reference, signal) => request(`/api/operator/payments/investigation?reference=${encodeURIComponent(reference)}`, { signal, cache: 'no-store' });
 export const submitReconciliationCaseAction = (caseId, type, body, key, signal) => request(`/api/operator/reconciliation/${encodeURIComponent(caseId)}/${type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body), signal, cache: 'no-store' });
+export const getSupportQueue = (params, signal) => request(`/api/operator/support/queue?${params}`, { signal, cache: 'no-store' });
+export const getSupportCase = (id, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
+export const submitSupportCaseAction = (id, type, body, key, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}/${type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body), signal, cache: 'no-store' });
+export const submitSupportStaffReply = (id, body, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}/reply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }), signal, cache: 'no-store' });
 export const getBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}`).then(payload => payload.operation);
 export const cancelBetOperation = key => request(`/api/bet-operations/${encodeURIComponent(key)}/cancel`, { method: 'POST' }).then(payload => payload.operation);
 export const listSimulatedPayments = () => request('/api/wallet/simulation/payments');
@@ -144,7 +148,25 @@ export async function getSupportRequests() {
 export async function getSupportRequest(id) {
   const payload = await request(`/api/support/requests/${encodeURIComponent(id)}`);
   if (!payload?.request?.id) throw new Error('Backend returned an invalid support request response.');
-  return payload.request;
+  return { ...payload.request, messages: Array.isArray(payload.messages) ? payload.messages : payload.request.messages || [] };
+}
+
+export async function postSupportRequestMessage(id, body) {
+  const payload = await request(`/api/support/requests/${encodeURIComponent(id)}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) });
+  if (!payload?.message?.id) throw new Error('Backend returned an invalid support message response.');
+  return payload.message;
+}
+
+export async function getNotifications() {
+  const payload = await request('/api/notifications');
+  if (!Array.isArray(payload?.notifications)) throw new Error('Backend returned an invalid notifications response.');
+  return payload.notifications;
+}
+
+export async function markNotificationRead(id) {
+  const payload = await request(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' });
+  if (!payload?.notification?.id) throw new Error('Backend returned an invalid notification response.');
+  return payload.notification;
 }
 
 export async function createChapaDeposit({ amount, phoneNumber, idempotencyKey }) {

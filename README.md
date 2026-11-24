@@ -20,12 +20,14 @@ and [milestone log](docs/IMPLEMENTATION_TIMELINE.md). Logos still require a succ
 
 ## Run locally
 
+Start the sibling demo backend with `npm run dev` in `../rovva-bet-backend`, then start this website:
+
 ```bash
 npm install
 npm run dev
 ```
 
-Wait for the runner to print **Rovva is ready**, then open `http://127.0.0.1:5173/`. It pins the frontend to port 5173, points it explicitly at the API on port 8787, checks API health, and restarts a failed backend without taking Vite down. Build a production bundle with `npm run build`.
+Open `http://127.0.0.1:5175/`. This command starts only Vite and points it at the isolated demo backend on port 8790. For the older combined PostgreSQL/Supabase stack, use `npm run dev:full`. Build a production bundle with `npm run build`.
 
 Run the automated domain and API tests with:
 
@@ -33,7 +35,7 @@ Run the automated domain and API tests with:
 npm test
 ```
 
-The backend is maintained in the sibling `rovva-bet-backend` directory. It owns PostgreSQL, migrations, transactions, API routes, provider adapters, and backend tests. `npm run dev` starts it automatically; use `npm run dev:frontend` for frontend-only work.
+The backend is maintained in the sibling `rovva-bet-backend` directory. It owns PostgreSQL, migrations, transactions, API routes, provider adapters, and backend tests. Start its isolated demo separately with `npm run dev` in that directory.
 
 For complete project setup, database lifecycle, service verification, and the Docker-free fallback, see the repository-level [`README.md`](../README.md).
 

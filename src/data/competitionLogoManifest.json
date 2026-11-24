@@ -687,6 +687,22 @@
     "fetchedAt": "2026-11-06T21:24:43.567Z",
     "rightsStatus": "review-required-third-party-mark"
   },
+  "ethiopia-higher-league": {
+    "id": "ethiopia-higher-league",
+    "sportId": "football",
+    "name": "Ethiopian Higher League",
+    "asset": "ethiopia-higher-league.svg",
+    "source": "Rovva local category mark based on the Ethiopian second-tier competition",
+    "rightsStatus": "internal-demo-mark"
+  },
+  "ethiopia-first-league": {
+    "id": "ethiopia-first-league",
+    "sportId": "football",
+    "name": "Ethiopian League 1",
+    "asset": "ethiopia-first-league.svg",
+    "source": "Rovva local category mark based on the Ethiopian third-tier competition",
+    "rightsStatus": "internal-demo-mark"
+  },
   "wta": {
     "id": "wta",
     "sportId": "tennis",

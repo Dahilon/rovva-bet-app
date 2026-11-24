@@ -10,6 +10,8 @@ export function normalizeCompetitionName(value = '') {
 
 const catalogEntries = [
   ['ethiopia-premier-league', ['Ethiopia Premier League', 'Ethiopian Premier League']],
+  ['ethiopia-higher-league', ['Ethiopia Higher League', 'Ethiopian Higher League']],
+  ['ethiopia-first-league', ['Ethiopia League 1', 'Ethiopian League 1', 'Ethiopia First League', 'Ethiopian First League']],
   ['caf-champions-league', ['CAF Champions League', 'CAF CL']],
   ['premier-league', ['Premier League', 'English Premier League', 'EPL']],
   ['la-liga', ['La Liga', 'LALIGA', 'Primera División']],

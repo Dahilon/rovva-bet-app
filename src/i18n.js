@@ -1,5 +1,6 @@
 const amharic = {
   'Home': 'መነሻ',
+  'Trending': 'ታዋቂ',
   'Football': 'እግር ኳስ',
   'Sports': 'ስፖርት',
   'Live': 'ቀጥታ',
@@ -11,6 +12,9 @@ const amharic = {
   'Sign up': 'ተመዝገብ',
   'Demo mode · Synthetic data': 'የሙከራ ሁነታ · ሰው ሰራሽ መረጃ',
   'Ethiopia Premier League · Today': 'የኢትዮጵያ ፕሪሚየር ሊግ · ዛሬ',
+  'Ethiopia Premier League': 'የኢትዮጵያ ፕሪሚየር ሊግ',
+  'Ethiopian Higher League': 'የኢትዮጵያ ከፍተኛ ሊግ',
+  'Ethiopian League 1': 'የኢትዮጵያ 1ኛ ሊግ',
   'Home win': 'የቤት ቡድን ድል',
   'Draw': 'አቻ',
   'Away win': 'የጎብኚ ቡድን ድል',
@@ -62,6 +66,8 @@ const amharic = {
   'Previous': 'ቀዳሚ',
   'Next': 'ቀጣይ',
   'markets': 'ገበያዎች',
+  'matches': 'ጨዋታዎች',
+  'Browse': 'ይዳሰሱ',
   'Search results': 'የፍለጋ ውጤቶች',
   'No matches found': 'ምንም ጨዋታ አልተገኘም',
   'Back to home': 'ወደ መነሻ ተመለስ',
@@ -75,6 +81,47 @@ const amharic = {
   'Retry': 'እንደገና ሞክር',
 };
 
+const oromo = {
+  'Trending': 'Yeroo ammaa',
+  'Home': 'Mana', 'Football': 'Kubbaa miilaa', 'Sports': 'Ispoortii', 'Live': 'Kallattii', 'Ethiopia': 'Itoophiyaa',
+  'Popular': 'Beekamaa', 'How it works': 'Akkaataa itti hojjetu', 'Search matches, teams, leagues': 'Taphoota, gareewwan fi liigii barbaadi',
+  'Log in': 'Seeni', 'Sign up': 'Galmaa’i', 'Home win': 'Mo’icha mana', 'Draw': 'Qixxee', 'Away win': 'Mo’icha keessummaa',
+  'Match result': 'Bu’aa taphaa', 'View all': 'Hunda ilaali', 'View all markets': 'Gabaa hunda ilaali', 'Live now': 'Amma kallattii',
+  'Today and upcoming': 'Har’aa fi kan dhufu', 'Continental football': 'Kubbaa miilaa ardii', 'European football': 'Kubbaa miilaa Awurooppaa',
+  'Weekend fixtures': 'Taphoota dhuma torbanii', 'Most followed': 'Kan baay’ee hordofaman', 'Popular matches': 'Taphoota beekamoo',
+  'More from Ethiopia': 'Dabalata Itoophiyaa irraa', 'Local focus': 'Xiyyeeffannoo naannoo', 'Build a ticket': 'Tikheetii ijaari',
+  'Your demo ticket': 'Tikheetii yaalii kee', 'Selections': 'Filannoowwan', 'Clear': 'Haqi', 'Stake': 'Maallaqa taphii',
+  'Combined odds': 'Carraa walitti makame', 'Decimal odds': 'Carraa deesimaalii', 'Potential return': 'Deebii eegamu',
+  'Place demo bet': 'Betii yaalii kaa’i', 'Keep every match within reach.': 'Tapha hunda si bira tursiisi.', 'Coming soon': 'Dhiyootti',
+  'Popular leagues': 'Liigota beekamoo', 'Trending matches': 'Taphoota yeroo ammaa', 'Markets': 'Gabaa', 'Support': 'Deeggarsa',
+  'Company': 'Dhaabbata', 'Responsible play': 'Taphni itti gaafatamummaa qabu', 'Help center': 'Wiirtuu gargaarsaa', 'Terms': 'Ulaagaalee',
+  'Privacy': 'Dhuunfaa', 'Odds format': 'Bifa carraa', 'Decimal': 'Deesimaalii', 'Theme': 'Bifa', 'Dark': 'Dukkanaa’aa',
+  'Light': 'Ifaa', 'Language': 'Afaan', 'Open menu': 'Menumaa bani', 'Previous': 'Kan duraa', 'Next': 'Kan itti aanu',
+  'markets': 'gabaa', 'matches': 'taphoota', 'Browse': 'Sakatta’i', 'Search results': 'Bu’aa barbaachaa', 'No matches found': 'Taphoonni hin argamne',
+  'Ethiopia Premier League': 'Liigii Pirimerii Itoophiyaa', 'Ethiopian Higher League': 'Liigii Ol’aanaa Itoophiyaa', 'Ethiopian League 1': 'Liigii 1ffaa Itoophiyaa',
+};
+
+const tigrinya = {
+  'Trending': 'ትኩሳት',
+  'Home': 'መበገሲ', 'Football': 'እግሪ ኳስ', 'Sports': 'ስፖርት', 'Live': 'ቀጥታ', 'Ethiopia': 'ኢትዮጵያ',
+  'Popular': 'ተወዳጅ', 'How it works': 'ከመይ ይሰርሕ', 'Search matches, teams, leagues': 'ግጥሚታት፣ ጋንታታትን ሊጋታትን ድለ',
+  'Log in': 'እቶ', 'Sign up': 'ተመዝገብ', 'Home win': 'ዓወት ገዛ', 'Draw': 'ኣቻ', 'Away win': 'ዓወት ኣጋይሽ',
+  'Match result': 'ውጽኢት ግጥሚ', 'View all': 'ኩሉ ርአ', 'View all markets': 'ኩሎም ዕዳጋታት ርአ', 'Live now': 'ሕጂ ቀጥታ',
+  'Today and upcoming': 'ሎሚን ዝመጽእን', 'Continental football': 'ናይ ኣህጉር እግሪ ኳስ', 'European football': 'ናይ ኤውሮጳ እግሪ ኳስ',
+  'Weekend fixtures': 'ግጥሚታት መወዳእታ ሰሙን', 'Most followed': 'ብዙሕ ዝኽተሉዎም', 'Popular matches': 'ተወዳጅ ግጥሚታት',
+  'More from Ethiopia': 'ተወሳኺ ካብ ኢትዮጵያ', 'Local focus': 'ናይ ከባቢ ትኹረት', 'Build a ticket': 'ቲኬት ሃንጽ',
+  'Your demo ticket': 'ናይ ሙከራ ቲኬትካ', 'Selections': 'ምርጫታት', 'Clear': 'ኣጽርይ', 'Stake': 'መጠን ገንዘብ',
+  'Combined odds': 'ዝተጣመረ ዕድል', 'Decimal odds': 'ዲሲማል ዕድል', 'Potential return': 'ዝጽበ ምምላስ',
+  'Place demo bet': 'ናይ ሙከራ ውርርድ ኣቕርብ', 'Keep every match within reach.': 'ኩሉ ግጥሚ ኣብ ቀረባኻ ሓዞ።', 'Coming soon': 'ቀሪቡ',
+  'Popular leagues': 'ተወዳጅ ሊጋታት', 'Trending matches': 'ትኩሳት ግጥሚታት', 'Markets': 'ዕዳጋታት', 'Support': 'ደገፍ',
+  'Company': 'ትካል', 'Responsible play': 'ሓላፍነታዊ ጸወታ', 'Help center': 'ማእከል ሓገዝ', 'Terms': 'ውዕላት',
+  'Privacy': 'ምስጢር', 'Odds format': 'ቅርጺ ዕድል', 'Decimal': 'ዲሲማል', 'Theme': 'ገጽታ', 'Dark': 'ጸልማት',
+  'Light': 'ብርሃን', 'Language': 'ቋንቋ', 'Open menu': 'ምናሌ ክፈት', 'Previous': 'ዝሓለፈ', 'Next': 'ዝቕጽል',
+  'markets': 'ዕዳጋታት', 'matches': 'ግጥሚታት', 'Browse': 'ዳህስስ', 'Search results': 'ውጽኢት ምድላው', 'No matches found': 'ዝተረኽበ ግጥሚ የለን',
+  'Ethiopia Premier League': 'ፕሪሚየር ሊግ ኢትዮጵያ', 'Ethiopian Higher League': 'ላዕለዋይ ሊግ ኢትዮጵያ', 'Ethiopian League 1': 'ሊግ 1 ኢትዮጵያ',
+};
+
 export function translate(locale, text) {
-  return locale === 'am' ? amharic[text] || text : text;
+  const dictionary = locale === 'am' ? amharic : locale === 'om' ? oromo : locale === 'ti' ? tigrinya : null;
+  return dictionary?.[text] || text;
 }

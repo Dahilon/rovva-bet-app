@@ -54,10 +54,14 @@ async function request(path, options = {}) {
 }
 
 export const apiBaseUrl = API_BASE_URL;
+export const getAccountProfile = () => request('/api/auth/me').then(payload => payload.user);
+export const updateAccountProfile = name => request('/api/auth/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).then(payload => payload.user);
 export const getReconciliationQueue = (params, signal) => request(`/api/operator/reconciliation/queue?${params}`, { signal, cache: 'no-store' });
 export const getPaymentInvestigation = (reference, signal) => request(`/api/operator/payments/investigation?reference=${encodeURIComponent(reference)}`, { signal, cache: 'no-store' });
 export const submitReconciliationCaseAction = (caseId, type, body, key, signal) => request(`/api/operator/reconciliation/${encodeURIComponent(caseId)}/${type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body), signal, cache: 'no-store' });
 export const getSupportQueue = (params, signal) => request(`/api/operator/support/queue?${params}`, { signal, cache: 'no-store' });
+export const getSquadReports = (status = 'open') => request(`/api/operator/squads/reports?status=${encodeURIComponent(status)}`, { cache: 'no-store' });
+export const reviewSquadReport = (id, decision) => request(`/api/operator/squads/reports/${encodeURIComponent(id)}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }), cache: 'no-store' });
 export const getSupportCase = (id, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}`, { signal, cache: 'no-store' });
 export const submitSupportCaseAction = (id, type, body, key, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}/${type}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body), signal, cache: 'no-store' });
 export const submitSupportStaffReply = (id, body, signal) => request(`/api/operator/support/requests/${encodeURIComponent(id)}/reply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }), signal, cache: 'no-store' });
@@ -217,6 +221,26 @@ export async function createSquad({ name, description, visibility, avatarUrl, po
   return payload.squad;
 }
 
+export async function updateSquad(squadId, changes) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) });
+  if (!payload?.squad?.id) throw new Error('Backend returned an invalid squad response.');
+  return payload.squad;
+}
+
+export async function deleteSquad(squadId) {
+  await request(`/api/squads/${encodeURIComponent(squadId)}`, { method: 'DELETE' });
+}
+
+export async function updateSquadMemberRole(squadId, userId, role) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/members/${encodeURIComponent(userId)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+  if (!payload?.member?.userId) throw new Error('Backend returned an invalid member response.');
+  return payload.member;
+}
+
+export async function removeSquadMember(squadId, userId) {
+  await request(`/api/squads/${encodeURIComponent(squadId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+}
+
 export async function getSquadMembers(squadId) {
   const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/members`);
   if (!Array.isArray(payload?.members)) throw new Error('Backend returned an invalid squad members response.');
@@ -234,6 +258,22 @@ export async function getSquadChatPage(squadId, after = 0, lang = '') {
   const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/chat?after=${Number(after) || 0}${lang ? `&lang=${lang}` : ''}`);
   if (!Array.isArray(payload?.messages)) throw new Error('Backend returned an invalid squad chat response.');
   return payload;
+}
+
+export async function getSquadControls(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/controls`);
+  if (!Array.isArray(payload?.controls)) throw new Error('Backend returned invalid chat controls.');
+  return payload.controls;
+}
+
+export async function setSquadControl(squadId, userId, kind, enabled) {
+  return request(`/api/squads/${encodeURIComponent(squadId)}/controls/${encodeURIComponent(userId)}/${kind}`, { method: enabled ? 'POST' : 'DELETE' });
+}
+
+export async function reportSquadMessage(squadId, postId, reason) {
+  return request(`/api/squads/${encodeURIComponent(squadId)}/chat/${encodeURIComponent(postId)}/reports`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+  });
 }
 
 export async function postSquadChat(squadId, { body, betId } = {}) {
@@ -265,6 +305,18 @@ export async function shareSquadPosition(squadId, betId, body = 'Shared a positi
 export async function createSquadInvite(squadId) {
   const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/invites`, { method: 'POST' });
   if (!payload?.invite?.code) throw new Error('Backend returned an invalid invite response.');
+  return payload.invite;
+}
+
+export async function getSquadInvites(squadId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/invites`);
+  if (!Array.isArray(payload?.invites)) throw new Error('Backend returned an invalid invites response.');
+  return payload.invites;
+}
+
+export async function revokeSquadInvite(squadId, inviteId) {
+  const payload = await request(`/api/squads/${encodeURIComponent(squadId)}/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' });
+  if (!payload?.invite?.id) throw new Error('Backend returned an invalid invite response.');
   return payload.invite;
 }
 

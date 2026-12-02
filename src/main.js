@@ -1,12 +1,12 @@
 import './style.css';
 import { isSettledBetStatus, settlementReturn } from './domain/settlementReturn.js';
 import { ticketView } from './domain/ticketView.js';
-import { cancelBetOperation, createSupportRequest, getAccountProfile, updateAccountProfile, getBetOperation, getNotifications, getSupportRequest, getSupportRequests, markNotificationRead, postSupportRequestMessage } from './api/client.js';
+import { createSupportRequest, getAccountProfile, updateAccountProfile, getBetOperation, getNotifications, getSupportRequest, getSupportRequests, markNotificationRead, postSupportRequestMessage } from './api/client.js';
 import { assertBetAttemptAction, canRecoverAcceptedAttempt, classifyBetOperation, createBetAttemptStore, resumeBetAttempt } from './domain/betAttempt.js';
 import { assertReviewedQuote } from './domain/quoteConsent.js';
 import { paymentSimulationEnabled, simulationModal, installPaymentSimulation } from './paymentSimulation.js';
 import { getReplay, controlReplay, apiBaseUrl, getOrCreateDevelopmentUserId, setDevelopmentUserId } from './api/client.js';
-import { outcomeKeysFor, impliedProbabilities, participantAsset } from './domain/historicalView.js';
+import { outcomeKeysFor, impliedProbabilities, participantAsset, eventOutcomeColors } from './domain/historicalView.js';
 import { positionValuation } from './domain/position.js';
 import { pollDelayMs } from './domain/pollPolicy.js';
 import { chatLabel, mergeChatMessages, typingLabel } from './domain/matchChat.js';
@@ -35,7 +35,8 @@ import { translate } from './i18n.js';
 import { avatarGradientClass, googleAvatarUrl } from './domain/accountAvatar.js';
 import { fixedMoneyInput, fromMinorUnits, normalizeMoneyInput } from './domain/money.js';
 import { resolveRovvaCompetitionId } from './domain/competitionIdentity.js';
-import { getAuthSession, signInWithProvider, signOut, subscribeToAuthChanges, supabaseConfigured } from './auth/supabase.js';
+import { getAuthSession, resendPhoneCode, signInWithPhone, signInWithProvider, signOut, signUpWithPhone, subscribeToAuthChanges, supabaseConfigured, verifyPhoneCode } from './auth/supabase.js';
+import { normalizeEthiopianPhone, validatePhoneSignup } from './auth/phone.js';
 
 const app = document.querySelector('#app');
 const betAttempts = createBetAttemptStore({
@@ -105,6 +106,37 @@ function participantBadge(event, outcome = 'home') {
   const assetUrl = participantAsset(event, outcome);
   const url = assetUrl?.startsWith('/api/team-assets/') ? `${apiBaseUrl}${assetUrl}?w=128` : assetUrl; // small cached WebP; crests display at tens of pixels
   return `<span class="team-badge ${outcome === 'away' ? 'alt' : ''} ${url ? 'has-logo' : ''}">${url ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" loading="lazy" referrerpolicy="no-referrer">` : escapeHtml(name.charAt(0))}</span>`;
+}
+
+function teamNameWithLine(event, side) {
+  const probability = eventProbabilities(event)[side === 'home' ? 0 : 2];
+  const color = knownTeamColor(event, side) || '#697282';
+  const line = Number.isFinite(probability)
+    ? `<i class="team-probability-line" style="--team-line-color:${color};--team-line-width:${Math.min(100, Math.max(0, probability))}%" aria-hidden="true"></i>` : '';
+  return `<span class="team-name-with-line"><span>${escapeHtml(event[side])}</span>${line}</span>`;
+}
+
+function knownTeamColor(event, side) {
+  const participant = event?.participants?.find(item => item.side === side);
+  if (!/^#[0-9a-fA-F]{6}$/.test(participant?.colors?.primary || '')) return null;
+  return /^#[0-9a-fA-F]{6}$/.test(participant?.color || '') ? participant.color : participant.colors.primary;
+}
+
+function teamButtonTone(event, side) {
+  const color = side === 'draw' ? null : knownTeamColor(event, side);
+  if (!color) return { className: '', style: '' };
+  const channels = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16));
+  const luminance = channels.reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
+  return { className: 'has-team-color', style: ` style="--team-button-color:${color};--team-button-text:${luminance > 165 ? '#111827' : '#fff'}"` };
+}
+
+function liveTimePart(event) {
+  return String(event?.startsAt || '').replace(/^(?:Live\s*[·-]?\s*)+/i, '').trim();
+}
+
+function liveMetaMarkup(event) {
+  const period = liveTimePart(event);
+  return `<span class="live-label"><b class="live-dot"></b>${t('Live')}</span>${period ? ` · ${escapeHtml(period)}` : ''}`;
 }
 
 function replayControlsTemplate() {
@@ -184,7 +216,6 @@ const demoIdFactory = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCa
 const safeJson = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
-const savedTicket = safeJson('rovva-ticket', []);
 const savedSession = (() => {
   // Only restore the explicitly selected local development bypass. Real users
   // are restored by the Supabase session listener, not browser storage.
@@ -202,6 +233,11 @@ const savedSession = (() => {
     return null;
   }
 })();
+const draftStorageKey = (owner, type) => `rovva-${type}:${encodeURIComponent(owner || 'guest')}`;
+const savedTicket = safeJson(draftStorageKey(savedSession?.id, 'ticket'), []);
+// Old drafts had no owner and could appear under a different signed-in account.
+localStorage.removeItem('rovva-ticket');
+localStorage.removeItem('rovva-stake');
 const savedLocale = localStorage.getItem('rovva-locale');
 const detectLocale = () => {
   const browserLocales = [...(navigator.languages || []), navigator.language].filter(Boolean);
@@ -235,17 +271,21 @@ const groupPersonAvatarGradientClass = (group, name) => {
 const state = {
   locale: savedLocale || detectLocale(),
   theme: localStorage.getItem('rovva-theme') === 'light' ? 'light' : 'dark',
-  selected: Array.isArray(savedTicket) ? savedTicket.map(normalizeSelection).slice(0, 8) : [],
-  slipMode: 'singles',
+  selected: Array.isArray(savedTicket) ? savedTicket.map(normalizeSelection).slice(-1) : [],
+  slipOwnerId: savedSession?.id || null,
   focusedMarket: null,
-  stake: Math.max(0, Number(localStorage.getItem('rovva-stake')) || 0),
+  stake: Math.max(0, Number(localStorage.getItem(draftStorageKey(savedSession?.id, 'stake'))) || 0),
   featuredIndex: 0,
   featuredDirection: null,
   authModalOpen: false,
   authIntent: 'login',
   authStep: 'providers',
   authNotice: '',
-  authPhone: '',
+  authPhone: sessionStorage.getItem('rovva-phone-pending') || '',
+  authFullName: '',
+  authReturnPath: '/',
+  authBusy: false,
+  authNoticePhone: '',
   authError: '',
   user: savedSession?.id ? savedSession : null,
   accountMenuOpen: false,
@@ -287,6 +327,7 @@ const state = {
   positionDetailBetId: null,
   betIdempotencyKey: null,
   betSubmitting: false,
+  pendingRecoveryScheduled: false,
   betQuote: null,
   cashOutOffer: null,
   receipt: null,
@@ -306,7 +347,7 @@ const state = {
   expandedSports: [],
   eventTab: 'overview',
   chartRange: '1D',
-  showEventGraphs: localStorage.getItem('rovva-show-event-graphs') === 'true',
+  showEventGraphs: localStorage.getItem('rovva-show-event-graphs') !== 'false',
   matchChatOpen: true,
   mobileSearchOpen: false,
   mobileSlipOpen: false,
@@ -426,19 +467,26 @@ function syncSportsFilterFromRoute(path = `${currentPath()}${window.location.sea
 }
 
 function persistTicket() {
-  localStorage.setItem('rovva-ticket', JSON.stringify(state.selected));
-  localStorage.setItem('rovva-stake', String(state.stake));
+  localStorage.setItem(draftStorageKey(state.slipOwnerId, 'ticket'), JSON.stringify(state.selected));
+  localStorage.setItem(draftStorageKey(state.slipOwnerId, 'stake'), String(state.stake));
+}
+
+function loadDraftForOwner(owner) {
+  if (state.slipOwnerId === owner) return;
+  persistTicket();
+  state.slipOwnerId = owner;
+  const saved = safeJson(draftStorageKey(owner, 'ticket'), []);
+  state.selected = Array.isArray(saved) ? saved.map(normalizeSelection).slice(-1) : [];
+  state.stake = Math.max(0, Number(localStorage.getItem(draftStorageKey(owner, 'stake'))) || 0);
+  state.betQuote = null;
+  state.focusedMarket = null;
+  state.mobileSlipOpen = false;
 }
 
 function updateSlipPick(picked, same) {
   const existing = state.selected.findIndex(same);
-  if (existing >= 0) state.selected.splice(existing, 1);
-  else {
-    if (state.selected.length >= 8) { showToast('A slip can hold up to 8 picks. Remove one to add another.'); return false; }
-    state.selected = state.selected.filter((selection) => !(selection.eventId === picked.eventId && selection.marketId === picked.marketId));
-    state.selected.push(picked);
-  }
-  if (state.selected.length !== 1) state.stake = 0;
+  state.selected = existing >= 0 ? [] : [picked];
+  state.stake = 0;
   state.focusedMarket = state.selected.at(-1) ? { eventId: state.selected.at(-1).eventId, outcome: state.selected.at(-1).outcome, marketId: state.selected.at(-1).marketId || null, selectionId: state.selected.at(-1).selectionId || null } : null;
   persistTicket();
   return true;
@@ -909,10 +957,10 @@ function copyText(value, successMessage, failureMessage) {
   navigator.clipboard.writeText(value).then(() => showToast(successMessage)).catch(() => showToast(failureMessage));
 }
 
-async function shareMatchNatively(title, url) {
+async function shareMatchNatively(title, url, text = `Check out ${title} on Rovva.`) {
   if (typeof navigator.share !== 'function' || !window.isSecureContext) return false;
   try {
-    await navigator.share({ title: `Rovva · ${title}`, text: `Check out ${title} on Rovva.`, url });
+    await navigator.share({ title: `Rovva · ${title}`, text, url });
     return true;
   } catch (error) {
     if (error?.name === 'AbortError') return true;
@@ -1342,6 +1390,7 @@ function downloadTextFile(filename, contents) {
 }
 
 function applyAuthSession(session) {
+  if (session?.user?.app_metadata?.provider === 'phone' && !session.user.phone_confirmed_at) return;
   if (!session?.user) {
     // A local skip-login session is intentionally not a Supabase session. Keep
     // it active across refreshes in development; production still requires a
@@ -1358,6 +1407,7 @@ function applyAuthSession(session) {
     }
     setDevelopmentUserId(null);
     state.user = null;
+    loadDraftForOwner(null);
     state.groups = [];
     state.groupsStatus = 'idle';
     state.groupPosts = [];
@@ -1402,6 +1452,7 @@ function applyAuthSession(session) {
     balance: Number(state.accountWallet?.balance ?? 0),
     avatarUrl: googleAvatarUrl(session.user),
   };
+  loadDraftForOwner(state.user.id);
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
@@ -1453,6 +1504,7 @@ function skipAuthForDevelopment() {
     identity: 'local-development',
     balance: Number(state.accountWallet?.balance ?? 1000),
   };
+  loadDraftForOwner(state.user.id);
   state.authModalOpen = false;
   state.authStep = 'providers';
   state.authError = '';
@@ -1683,30 +1735,12 @@ function transactionReceiptTemplate() {
 
 function authModalTemplate() {
   if (!state.authModalOpen) return '';
-  const error = state.authError ? `<p class="auth-error" role="alert">${escapeHtml(state.authError)}</p>` : '';
-  const body = state.authStep === 'phone'
-    ? `<h2 id="auth-modal-title">Enter your phone number</h2>
-       <p id="auth-modal-description">Phone sign-in will be added after Google and Apple authentication are live.</p>
-       <form class="phone-auth-form" data-phone-auth>
-         <label><span>Phone number</span><div class="phone-input-wrap"><strong>🇪🇹 +251</strong><input name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="912 345 678" value="${escapeHtml(state.authPhone.replace('+251 ', ''))}" autofocus /></div></label>
-         ${error}
-         <button type="submit">Send verification code</button>
-       </form>`
-    : state.authStep === 'otp'
-      ? `<h2 id="auth-modal-title">Check your phone</h2>
-         <p id="auth-modal-description">Phone sign-in is not enabled yet.</p>
-         <form class="phone-auth-form otp-form" data-otp-auth>
-           <label><span>Verification code</span><input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" autofocus /></label>
-           <small>Demo code: <b>251251</b></small>
-           ${error}
-           <button type="submit">Verify and continue</button>
-         </form>`
-      : `<h2 id="auth-modal-title">${state.authNotice ? 'Join your squad' : 'Sign in to Rovva'}</h2>
+  const body = `<h2 id="auth-modal-title">${state.authNotice ? 'Join your squad' : 'Sign in to Rovva'}</h2>
          <p id="auth-modal-description">${state.authNotice ? escapeHtml(state.authNotice) : "Sign in securely with your Google or Apple account to continue using Rovva's demo wallet."}</p>
          <div class="auth-provider-list">
            <button class="auth-provider google" type="button" data-auth-provider="google"><svg class="google-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.91h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.33 2.98-7.4Z"/><path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.62-2.37l-3.24-2.54c-.9.6-2.05.96-3.38.96-2.61 0-4.82-1.76-5.61-4.13H3.04v2.62A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.39 13.92A6.02 6.02 0 0 1 6.08 12c0-.67.11-1.32.31-1.92V7.46H3.04A10 10 0 0 0 2 12c0 1.61.39 3.13 1.04 4.54l3.35-2.62Z"/><path fill="#EA4335" d="M12 5.95c1.47 0 2.79.51 3.83 1.5L18.7 4.57A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.96 5.46l3.35 2.62C7.18 7.71 9.39 5.95 12 5.95Z"/></svg>Continue with Google</button>
            <button class="auth-provider apple" type="button" data-auth-provider="apple"><span class="apple-mark" aria-hidden="true">&#63743;</span>Continue with Apple</button>
-           <button class="auth-provider phone" type="button" data-phone-start disabled title="Phone sign-in coming later"><svg class="phone-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 3.5 9.6 8 7.8 9.7c1.2 2.5 3.2 4.5 5.7 5.7l1.7-1.8 4.5 2.4-.6 3.6c-.2.8-.9 1.4-1.8 1.4C9.4 21 3 14.6 3 6.7c0-.9.6-1.6 1.4-1.8l2.8-.6Z"/></svg>Phone sign-in coming later</button>
+           <button class="auth-provider phone" type="button" data-phone-start><svg class="phone-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 3.5 9.6 8 7.8 9.7c1.2 2.5 3.2 4.5 5.7 5.7l1.7-1.8 4.5 2.4-.6 3.6c-.2.8-.9 1.4-1.8 1.4C9.4 21 3 14.6 3 6.7c0-.9.6-1.6 1.4-1.8l2.8-.6Z"/></svg>Continue with phone</button>
            ${import.meta.env.DEV ? '<button class="auth-dev-skip" type="button" data-dev-skip-auth>Skip login · development only</button>' : ''}
          </div>`;
   return `<div class="auth-modal-overlay" data-auth-overlay>
@@ -1743,7 +1777,25 @@ function bettingExceptionModalTemplate() {
 }
 
 function betFlowModalTemplate() {
-  return '';
+  const bet = state.receipt;
+  if (!bet) return '';
+  const match = eventById(bet.eventId) || bet.eventSnapshot;
+  const matchup = match ? `${match.home} vs ${match.away}` : `${bet.home || 'Home'} vs ${bet.away || 'Away'}`;
+  const shareOrigin = (import.meta.env.VITE_PUBLIC_APP_URL || window.location.origin).replace(/\/$/, '');
+  const eventUrl = `${shareOrigin}/event/${encodeURIComponent(bet.eventId)}`;
+  const shareText = `I backed ${bet.selectionLabel} at ${Number(bet.odds).toFixed(2)}x in ${matchup} on Rovva. Think you can call it better? Make your demo pick. Demo only — no real-money wagering.`;
+  return `<div class="bet-flow-overlay receipt-overlay" data-bet-flow-overlay role="presentation">
+    <section class="bet-flow-modal receipt-modal receipt-success" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
+      <button class="bet-flow-close" type="button" data-close-receipt aria-label="Close">×</button>
+      <div class="receipt-success-status"><i aria-hidden="true">✓</i><span>Bet accepted</span></div>
+      <div class="receipt-success-hero"><span class="receipt-success-mark" aria-hidden="true">R</span><small>${escapeHtml(matchup)}</small><h2 id="receipt-title">${escapeHtml(bet.selectionLabel)}</h2></div>
+      <dl class="receipt-success-facts"><div><dt>Stake</dt><dd>${currency(bet.stake)}</dd></div><div><dt>Accepted odds</dt><dd>${Number(bet.odds).toFixed(2)}x</dd></div><div class="receipt-success-win"><dt>To win</dt><dd>${currency(bet.potentialReturn)}</dd></div></dl>
+      <p class="receipt-success-note">Demo ticket only · no real-money wager was placed.</p>
+      <button class="receipt-share-action" type="button" data-share-receipt data-share-title="${escapeHtml(`${bet.selectionLabel} · ${matchup}`)}" data-share-text="${escapeHtml(shareText)}" data-share-url="${escapeHtml(eventUrl)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m0 0L7.5 7.5M12 3l4.5 4.5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg> Share</button>
+      <button class="bet-flow-primary" type="button" data-close-receipt>Done</button>
+      <button class="receipt-tertiary" type="button" data-view-my-bets>View My Bets</button>
+    </section>
+  </div>`;
 }
 
 function recentPositionSlipTemplate(bet, { mobile = false } = {}) {
@@ -1809,8 +1861,9 @@ function oddsButton(event, key, compact = false) {
   const closed = settled || unavailable;
   const hasPrice = Number(event.odds[key]) > 1;
   const available = hasPrice && event.marketAvailable !== false;
+  const tone = teamButtonTone(event, key);
   if (!outcomeKeysFor(event).includes(key)) return '';
-  return `<button class="odds-button outcome-${key} ${compact ? 'compact' : ''} ${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed || !available ? 'disabled aria-disabled="true"' : ''}>
+  return `<button class="odds-button outcome-${key} ${compact ? 'compact' : ''} ${tone.className} ${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}"${tone.style} type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed || !available ? 'disabled aria-disabled="true"' : ''}>
     ${compact ? '' : `<span>${t(outcomeLabel(key))}</span>`}<strong>${settled ? 'Final' : hasPrice ? Number(event.odds[key]).toFixed(2) : '—'}</strong>
   </button>`;
 }
@@ -1824,12 +1877,12 @@ function betFlowStepper(active = 'select') {
 function eventCardTemplate(event) {
   return `<article class="event-card ${event.status === 'live' ? 'is-live' : ''}">
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
-    <div class="card-meta"><span>${event.status === 'live' ? `<b class="live-dot"></b>${t('Live')} · ${escapeHtml(fixtureTimeLabel(event).replace('Live · ', ''))}` : escapeHtml(fixtureTimeLabel(event))}</span><span>${escapeHtml(t(event.league))}</span></div>
+    <div class="card-meta"><span>${event.status === 'live' ? liveMetaMarkup(event) : escapeHtml(fixtureTimeLabel(event))}</span><span>${escapeHtml(t(event.league))}</span></div>
     <h3>${escapeHtml(event.home)} <span>vs</span> ${escapeHtml(event.away)}</h3>
     ${event.score ? `<div class="live-score">${escapeHtml(formatMatchScore(event.score))}</div>` : ''}
     <div class="card-outcomes">
-      <div>${participantBadge(event, 'home')}<span>${escapeHtml(event.home)}</span>${oddsButton(event, 'home', true)}</div>
-      <div>${participantBadge(event, 'away')}<span>${escapeHtml(event.away)}</span>${oddsButton(event, 'away', true)}</div>
+      <div>${participantBadge(event, 'home')}${teamNameWithLine(event, 'home')}${oddsButton(event, 'home', true)}</div>
+      <div>${participantBadge(event, 'away')}${teamNameWithLine(event, 'away')}${oddsButton(event, 'away', true)}</div>
     </div>
     <div class="card-footer"><span>${marketUnavailableMessage(event) ? 'Market unavailable · betting paused' : escapeHtml(oddsSourceLabel(event))}</span></div>
   </article>`;
@@ -1878,7 +1931,6 @@ function footballHubTemplate() {
   if (!hubEvents.length) return '';
   return `<section class="football-hub" aria-labelledby="football-hub-title">
     <div class="football-hub-copy">
-      <span>Rovva Football Hub</span>
       <h2 id="football-hub-title"><i aria-hidden="true">⚽</i> Football, all in one place.</h2>
       <p>African competitions, local fixtures and major leagues—organized around the matches you can bet on.</p>
       <a class="football-hub-cta" href="/sports/football" data-link>Explore football <b>→</b></a>
@@ -1890,8 +1942,8 @@ function footballHubTemplate() {
         <div class="card-meta"><span>${escapeHtml(event.startsAt)}</span><span>${escapeHtml(t(event.league))}</span></div>
         <h3>${escapeHtml(event.home)} <span>vs</span> ${escapeHtml(event.away)}</h3>
         <div class="football-hub-outcomes">
-          <div>${participantBadge(event, 'home')}<span>${escapeHtml(event.home)}</span>${oddsButton(event, 'home', true)}</div>
-          <div>${participantBadge(event, 'away')}<span>${escapeHtml(event.away)}</span>${oddsButton(event, 'away', true)}</div>
+          <div>${participantBadge(event, 'home')}${teamNameWithLine(event, 'home')}${oddsButton(event, 'home', true)}</div>
+          <div>${participantBadge(event, 'away')}${teamNameWithLine(event, 'away')}${oddsButton(event, 'away', true)}</div>
         </div>
         <div class="football-hub-market-foot"><span>${escapeHtml(oddsSourceLabel(event))}</span></div>
       </article>`).join('')}</div>
@@ -2244,16 +2296,17 @@ function matchChatTemplate(event) {
 }
 
 function featuredChartTemplate(event) {
+  const colors = eventOutcomeColors(event);
   const source = event.probabilityHistory || (hasExternalSportsData() ? [] : demoProbabilityHistory(event));
   const recorded = event.historyKind === 'recorded';
   const observed = event.historyKind === 'observed';
   if (source.length < 2) {
     const probabilities = eventProbabilities(event);
-    const keys = outcomeKeysFor(event).map(key => [key, outcomeColors[key] || '#8f9aad']);
+    const keys = outcomeKeysFor(event).map(key => [key, colors[key] || '#8f9aad']);
     return `<div class="featured-chart-panel featured-chart-empty" aria-label="Probability movement chart awaiting price history">
       ${featuredLiveHeader(event)}
       <div class="featured-chart-head"><span>${t('Probability movement')}</span></div>
-      <div class="featured-chart-legend">${keys.map(([key]) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : t('Draw'); const value = probabilities[['home','draw','away'].indexOf(key)]; return `<span><i style="--series-color:${outcomeColors[key]}"></i><b>${escapeHtml(label)}</b><strong>${value == null ? '—' : `${Math.round(value)}%`}</strong></span>`; }).join('')}</div>
+      <div class="featured-chart-legend">${keys.map(([key]) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : t('Draw'); const value = probabilities[['home','draw','away'].indexOf(key)]; return `<span><i style="--series-color:${colors[key]}"></i><b>${escapeHtml(label)}</b><strong>${value == null ? '—' : `${Math.round(value)}%`}</strong></span>`; }).join('')}</div>
       <svg class="featured-chart-svg featured-chart-svg-empty" viewBox="0 0 440 180" preserveAspectRatio="none" role="img" aria-label="Empty probability trend chart">
         ${[100, 75, 50, 25, 0].map((value, index) => { const gridY = 8 + index * 33.5; return `<line x1="0" x2="392" y1="${gridY}" y2="${gridY}"/><text x="438" y="${gridY + 4}" text-anchor="end">${value}%</text>`; }).join('')}
         <text x="196" y="173" text-anchor="middle">Time</text>
@@ -2261,7 +2314,7 @@ function featuredChartTemplate(event) {
     </div>`;
   }
   const stride = Math.max(1, Math.floor(source.length / 72));
-  const keys = outcomeKeysFor(event).map(key => [key, outcomeColors[key] || '#8f9aad']);
+  const keys = outcomeKeysFor(event).map(key => [key, colors[key] || '#8f9aad']);
   const history = source.filter((point, index) => {
     const sampled = index % stride === 0 || index === source.length - 1;
     const validTime = Number.isFinite(Number(point.time));
@@ -2301,11 +2354,11 @@ function featuredChartTemplate(event) {
   const timeLabel = (fraction) => new Intl.DateTimeFormat(state.locale === 'am' ? 'am-ET' : 'en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date((firstTime + elapsed * fraction) * 1000));
   const probabilities = eventProbabilities(event);
   const clipId = `featured-clip-${event.id}`;
-  return `<div class="featured-chart-panel ${recorded ? 'is-recorded' : ''} ${observed ? 'is-observed' : ''}" data-featured-chart data-event-id="${event.id}" data-series="${keys.map(([key]) => key).join(',')}" data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="${observed ? 'Observed' : recorded ? 'Recorded' : 'Synthetic'} probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
+  return `<div class="featured-chart-panel ${recorded ? 'is-recorded' : ''} ${observed ? 'is-observed' : ''}" data-featured-chart data-event-id="${event.id}" data-series="${keys.map(([key]) => key).join(',')}" data-colors="${escapeHtml(JSON.stringify(colors))}" data-history="${escapeHtml(JSON.stringify(history))}" data-low="${low}" data-high="${high}" aria-label="${observed ? 'Observed' : recorded ? 'Recorded' : 'Synthetic'} probability history for ${escapeHtml(`${event.home} vs ${event.away}`)}">
     ${featuredLiveHeader(event)}
     <div class="featured-chart-head"><span>${t('Probability movement')}</span></div>
     <div class="featured-chart-legend">
-      ${keys.map(([key]) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : t('Draw'); const value = probabilities[['home','draw','away'].indexOf(key)]; return `<span data-featured-series="${key}"><i style="--series-color:${outcomeColors[key]}"></i><b>${escapeHtml(label)}</b><strong data-featured-value>${value == null ? '—' : `${Math.round(value)}%`}</strong></span>`; }).join('')}
+      ${keys.map(([key]) => { const label = key === 'home' ? event.home : key === 'away' ? event.away : t('Draw'); const value = probabilities[['home','draw','away'].indexOf(key)]; return `<span data-featured-series="${key}"><i style="--series-color:${colors[key]}"></i><b>${escapeHtml(label)}</b><strong data-featured-value>${value == null ? '—' : `${Math.round(value)}%`}</strong></span>`; }).join('')}
     </div>
     <svg class="featured-chart-svg" viewBox="0 0 440 180" preserveAspectRatio="none" role="img" aria-label="Interactive probability trend lines with time axis">
       <defs><clipPath id="${clipId}"><rect data-featured-clip x="0" y="0" width="392" height="142"/></clipPath></defs>
@@ -2329,14 +2382,15 @@ function featuredTemplate() {
   const closed = settled || unavailable;
   const eventStatus = event.replay
     ? settled ? 'HISTORICAL REPLAY · FULL TIME' : event.replayMinute ? `HISTORICAL REPLAY · ${event.replayMinute}` : `HISTORICAL REPLAY · ${fixtureTimeLabel(event)}`
-    : event.status === 'live' ? `${t('Live')} · ${event.startsAt.replace('Live · ', '')}` : fixtureTimeLabel(event);
+    : event.status === 'live' ? `${t('Live')}${liveTimePart(event) ? ` · ${liveTimePart(event)}` : ''}` : fixtureTimeLabel(event);
+  const eventStatusMarkup = event.status === 'live' && !event.replay ? liveMetaMarkup(event) : escapeHtml(eventStatus);
   const probabilities = eventProbabilities(event);
   const activityStep = featuredActivitySteps.get(event.id) || 0;
   return `<section class="featured-wrap" aria-label="Featured match">
     <article class="featured-match ${state.featuredDirection ? `slide-${state.featuredDirection}` : ''}">
       <a class="featured-hit-area" href="/event/${event.id}" data-link data-open-event="${event.id}" aria-label="${escapeHtml(`Open ${event.home} vs ${event.away}`)}"></a>
       <div class="featured-head">
-        <div><span>${escapeHtml(t(event.league))} · ${escapeHtml(eventStatus)}</span><h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1></div>
+        <div><span>${escapeHtml(t(event.league))} · ${eventStatusMarkup}</span><h1>${escapeHtml(event.home)} <em>vs</em> ${escapeHtml(event.away)}</h1></div>
         <div><button type="button" data-featured-previous aria-label="${t('Previous')}">‹</button><button type="button" data-featured-next aria-label="${t('Next')}">›</button></div>
       </div>
       <div class="featured-body">
@@ -2346,7 +2400,8 @@ function featuredTemplate() {
             const selected = state.focusedMarket?.eventId === event.id && state.focusedMarket?.outcome === key;
             const available = Number(event.odds[key]) > 1;
             const buttonText = settled ? 'Final' : !available ? unavailable ? `${Math.round(probability)}%` : '—' : `${Math.round(probability)}%`;
-            return `<div class="featured-bet-row outcome-${key}"><span class="featured-participant">${participantBadge(event, key)}<span><b>${escapeHtml(label)}</b><small>${escapeHtml(detail)}</small></span></span><em>${settled ? 'Final' : available ? `${Number(event.odds[key]).toFixed(2)}x` : '—'}</em><button class="${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}>${buttonText}</button></div>`;
+            const tone = teamButtonTone(event, key);
+            return `<div class="featured-bet-row outcome-${key}"><span class="featured-participant">${participantBadge(event, key)}<span>${key === 'draw' ? `<b>${escapeHtml(label)}</b>` : teamNameWithLine(event, key)}<small>${escapeHtml(detail)}</small></span></span><em>${settled ? 'Final' : available ? `${Number(event.odds[key]).toFixed(2)}x` : '—'}</em><button class="${tone.className} ${selected ? 'selected' : ''} ${closed ? 'is-closed' : ''}"${tone.style} type="button" data-select-event="${event.id}" data-outcome="${key}" aria-pressed="${selected}" ${closed ? 'disabled aria-disabled="true"' : ''}>${buttonText}</button></div>`;
           }).join('')}
           ${featuredActivityTemplate(event, activityStep)}
         </div>
@@ -2355,11 +2410,6 @@ function featuredTemplate() {
     </article>
     <div class="feature-dots" aria-label="Featured match ${state.featuredIndex + 1} of ${featuredEvents.length}">${featuredEvents.map((featuredEvent, index) => `<button class="${index === state.featuredIndex ? 'active' : ''}" type="button" data-featured-index="${index}" aria-label="Show ${escapeHtml(featuredEvent.home)} vs ${escapeHtml(featuredEvent.away)}"></button>`).join('')}</div>
   </section>`;
-}
-
-function slipModeTemplate() {
-  if (state.selected.length < 2) return '';
-  return `<div class="slip-mode" role="group" aria-label="Bet type"><button type="button" data-slip-mode="singles" aria-pressed="${state.slipMode === 'singles'}" class="${state.slipMode === 'singles' ? 'active' : ''}">Singles</button><button type="button" data-slip-mode="multiple" aria-pressed="${state.slipMode === 'multiple'}" class="${state.slipMode === 'multiple' ? 'active' : ''}">Multiple</button></div><p class="slip-mode-note">${state.slipMode === 'multiple' ? 'A combined price and eligibility must be confirmed by the sportsbook provider.' : 'Each pick would be a separate ticket with its own stake and result.'}</p>`;
 }
 
 function slipRowsTemplate() {
@@ -2371,7 +2421,7 @@ function slipRowsTemplate() {
 }
 
 function ticketTemplate() {
-  const activeSelection = state.selected[state.selected.length - 1] || null;
+  const activeSelection = state.selected.at(-1) || null;
   const noCash = Boolean(state.user && Number(state.user.balance) <= 0);
   const routeEventId = currentPath().match(/^\/event\/([^/]+)/)?.[1];
   const contextEvent = activeSelection ? eventById(activeSelection.eventId) : eventById(routeEventId);
@@ -2406,19 +2456,18 @@ function ticketTemplate() {
       ${activeSelection ? `<button type="button" data-clear-ticket>${t('Clear')}</button>` : ''}
     </div>
     ${marketUnavailableNotice(contextEvent)}
-    ${slipModeTemplate()}
-    ${state.selected.length > 1 ? '' : closed ? sportsOutcomeCardTemplate(contextEvent, eventSettlementState(contextEvent), activeSelection) : quickOdds}
+    ${closed ? sportsOutcomeCardTemplate(contextEvent, eventSettlementState(contextEvent), activeSelection) : quickOdds}
     ${activeSelection
       ? `${ticketPriceUpdateNotice()}${slipRowsTemplate()}`
       : ''}
-    ${state.selected.length > 1 ? '<div class="slip-provider-pending" role="status">Stakes and returns will appear after the sportsbook confirms these picks.</div>' : `<section class="ticket-amount-section ${activeSelection ? '' : 'disabled'}">
+    <section class="ticket-amount-section ${activeSelection ? '' : 'disabled'}">
       <div class="ticket-amount-head"><label for="stake">${t('Stake')}</label><div><span>ETB</span><input id="stake" data-stake type="number" min="0" step="1" value="${activeSelection ? state.stake : 0}" inputmode="decimal" ${activeSelection ? '' : 'disabled'} aria-label="Stake in ETB" /></div></div>
       <div class="ticket-quick-stake">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}" ${activeSelection ? '' : 'disabled'}>+${amount}</button>`).join('')}</div>
-    </section>`}
-    <div class="ticket-return-panel"><span><b>${state.selected.length > 1 ? 'Total stake' : t('Potential return')}</b><small>${state.selected.length > 1 ? 'Provider quote required' : `${t('Decimal odds')} ${activeSelection ? `${combined.toFixed(2)}x` : '—'}`}</small></span><strong data-ticket-return>${state.selected.length > 1 ? '—' : moneyMarkup(activeSelection ? state.stake * combined : 0)}</strong></div>
+    </section>
+    <div class="ticket-return-panel"><span><b>${t('Potential return')}</b><small>${t('Decimal odds')} ${activeSelection ? `${combined.toFixed(2)}x` : '—'}</small></span><strong data-ticket-return>${moneyMarkup(activeSelection ? state.stake * combined : 0)}</strong></div>
     ${activeSelection
       ? state.user
-        ? `${noCash ? `<div class="bet-slip-cash-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}<button class="place-demo" type="button" ${state.selected.length > 1 || unavailable ? 'disabled' : 'data-review-bet'}>${state.selected.length > 1 ? 'Provider quote required' : unavailable ? 'Market unavailable' : state.selected.some((selection) => selection.priceUpdated) ? 'Place at updated odds' : 'Place demo bet'}</button>`
+        ? `${noCash ? `<div class="bet-slip-cash-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}<button class="place-demo" type="button" ${unavailable ? 'disabled' : 'data-review-bet'}>${unavailable ? 'Market unavailable' : activeSelection?.priceUpdated ? 'Place at updated odds' : 'Place demo bet'}</button>`
         : `<button class="place-demo" type="button" data-auth-open="login" ${unavailable ? 'disabled' : ''}>${unavailable ? 'Market unavailable' : t('Log in to place bet')}</button>`
       : `<button class="place-demo" type="button" disabled>${t('Select an outcome')}</button>`}
     <small>${t('Simulation only. No real-money wagering is available.')}</small>
@@ -2465,9 +2514,15 @@ function popularSportsTemplate() {
 }
 
 function depositNudgeTemplate(extraClass = '') {
-  const firstDepositComplete = localStorage.getItem('rovva-first-deposit-complete') === 'true' || state.transactions.some((transaction) => transaction.type === 'deposit');
-  if (firstDepositComplete) return `<section class="deposit-nudge trade-nudge ${extraClass}" aria-label="Trade onboarding"><img class="deposit-nudge-mark trade-nudge-mark" src="${tradeCoin}" alt="" aria-hidden="true"><span><small>You’re in!</small><strong>Make your first trade</strong><i></i></span><a href="/sports/live" data-link>Trade</a></section>`;
-  return `<section class="deposit-nudge ${extraClass}" aria-label="Deposit onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Almost there</small><strong>Make your first deposit</strong><i></i></span><button type="button" ${state.user ? 'data-demo-deposit' : 'data-auth-open="login"'}>Deposit</button></section>`;
+  if (!state.user) return `<section class="deposit-nudge signup-nudge ${extraClass}" aria-label="Account onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Join Rovva</small><strong>Create your demo account</strong><i></i></span><button type="button" data-auth-open="signup">Sign up</button></section>`;
+  if (state.accountStatus !== 'ready' || !state.accountWallet || state.bets.length > 0) return '';
+  // Signup funding is an opening balance, not a deposit. A funded demo account needs no nudge.
+  const hasOpeningFunds = Number(state.accountWallet.openingBalanceMinor) > 0;
+  if (hasOpeningFunds) return '';
+  const firstDepositComplete = state.transactions.some(transaction => transaction.type === 'deposit' && transaction.status === 'completed' && transaction.amountMinor > 0 && !transaction.unpostedSimulation);
+  if (firstDepositComplete) return `<section class="deposit-nudge trade-nudge ${extraClass}" aria-label="Bet onboarding"><img class="deposit-nudge-mark trade-nudge-mark" src="${tradeCoin}" alt="" aria-hidden="true"><span><small>You’re in!</small><strong>Make your first bet</strong><i></i></span><a href="/sports/live" data-link>Explore matches</a></section>`;
+  if (Number(state.accountWallet.balance) > 0) return '';
+  return `<section class="deposit-nudge ${extraClass}" aria-label="Deposit onboarding"><img class="deposit-nudge-mark" src="${depositCoin}" alt="" aria-hidden="true"><span><small>Almost there</small><strong>Make your first deposit</strong><i></i></span><button type="button" data-demo-deposit>Deposit</button></section>`;
 }
 
 function railTemplate({ showTicket = true, event = null } = {}) {
@@ -2648,7 +2703,7 @@ function sportsFilterPanelTemplate() {
 }
 
 function mobileBetSlipTemplate() {
-  const selection = state.selected.at(-1);
+  const selection = state.selected.at(-1) || null;
   if (!selection) {
     return positionsBelowSlipTemplate();
   }
@@ -2666,20 +2721,20 @@ function mobileBetSlipTemplate() {
   };
   if (!state.mobileSlipOpen) {
     if (state.mobileSearchOpen) return '';
-    return `<button class="mobile-slip-bar" type="button" data-mobile-slip-open aria-label="Open bet slip with ${state.selected.length} selections">${participantBadge(eventById(selection.eventId), selection.outcome)}<span><small>Bet slip · ${state.selected.length} ${state.selected.length === 1 ? 'selection' : 'selections'}</small><strong>${escapeHtml(selectionLabel)} · ${Number(selection.odds).toFixed(2)}x</strong></span><b>${state.selected.length > 1 ? 'Review' : closed ? 'Final' : state.stake > 0 ? currency(potentialReturn) : 'Open'}</b><i aria-hidden="true">⌃</i></button>`;
+    return `<button class="mobile-slip-bar" type="button" data-mobile-slip-open aria-label="Open bet slip">${participantBadge(eventById(selection.eventId), selection.outcome)}<span><small>Bet slip</small><strong>${escapeHtml(selectionLabel)} · ${Number(selection.odds).toFixed(2)}x</strong></span><b>${closed ? 'Final' : state.stake > 0 ? currency(potentialReturn) : 'Open'}</b><i aria-hidden="true">⌃</i></button>`;
   }
   return `<div class="mobile-slip-overlay" data-mobile-slip-overlay>
     <section class="mobile-slip-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-slip-title">
       <header><div><small>${escapeHtml(match.home)} vs ${escapeHtml(match.away)}</small><h2 id="mobile-slip-title">Bet slip</h2></div><button type="button" data-mobile-slip-close aria-label="Close bet slip">×</button></header>
       <div class="mobile-slip-scroll" aria-live="polite">
         ${betFlowStepper(flowStep)}
-        ${slipModeTemplate()}${slipRowsTemplate()}
+        ${slipRowsTemplate()}
         ${ticketPriceUpdateNotice()}
-        ${state.selected.length > 1 ? '' : closed ? '<div class="bet-slip-closed-alert" role="status"><strong>Market closed</strong><span>This event is final. Betting is no longer available.</span></div>' : `<div class="mobile-slip-outcomes">${outcomeButton('home')}${outcomeButton('draw')}${outcomeButton('away')}</div>`}
-        ${state.selected.length > 1 ? '<div class="slip-provider-pending" role="status">Stakes and returns will appear after the sportsbook confirms these picks.</div>' : `<section class="mobile-slip-stake"><div><label for="mobile-stake">Stake</label><span>Available ${state.user ? currency(state.user.balance) : 'after login'}</span></div><div class="mobile-slip-stake-input"><span>ETB</span><input id="mobile-stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" aria-label="Stake in ETB"></div><div class="mobile-slip-quick">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}">+${amount}</button>`).join('')}</div></section>`}
-        <section class="mobile-slip-return"><span><small>${state.selected.length > 1 ? 'Bet type' : 'Decimal odds'}</small><strong>${state.selected.length > 1 ? state.slipMode === 'singles' ? 'Singles' : 'Multiple' : `${Number(selection.odds).toFixed(2)}x`}</strong></span><span><small>${state.selected.length > 1 ? 'Potential return' : 'Potential return'}</small><strong data-mobile-slip-return>${state.selected.length > 1 ? 'Provider quote required' : moneyMarkup(potentialReturn)}</strong></span></section>
+        ${closed ? '<div class="bet-slip-closed-alert" role="status"><strong>Market closed</strong><span>This event is final. Betting is no longer available.</span></div>' : `<div class="mobile-slip-outcomes">${outcomeButton('home')}${outcomeButton('draw')}${outcomeButton('away')}</div>`}
+        <section class="mobile-slip-stake"><div><label for="mobile-stake">Stake</label><span>Available ${state.user ? currency(state.user.balance) : 'after login'}</span></div><div class="mobile-slip-stake-input"><span>ETB</span><input id="mobile-stake" data-stake type="number" min="0" step="10" value="${state.stake}" inputmode="decimal" aria-label="Stake in ETB"></div><div class="mobile-slip-quick">${[5, 10, 25].map((amount) => `<button type="button" data-add-stake="${amount}">+${amount}</button>`).join('')}</div></section>
+        <section class="mobile-slip-return"><span><small>Decimal odds</small><strong>${Number(selection.odds).toFixed(2)}x</strong></span><span><small>Potential return</small><strong data-mobile-slip-return>${moneyMarkup(potentialReturn)}</strong></span></section>
         ${noCash ? `<div class="bet-slip-cash-alert mobile-slip-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}
-        <button class="mobile-slip-review" type="button" ${closed || state.selected.length > 1 ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${state.selected.length > 1 ? 'Provider quote required' : closed ? 'Betting closed' : state.user ? state.selected.some((item) => item.priceUpdated) ? 'Place at updated odds' : 'Place demo bet' : t('Log in to place bet')}</button>
+        <button class="mobile-slip-review" type="button" ${closed ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${closed ? 'Betting closed' : state.user ? selection.priceUpdated ? 'Place at updated odds' : 'Place demo bet' : t('Log in to place bet')}</button>
         <small class="mobile-slip-disclaimer">Simulation only. No real-money wagering is available.</small>
       </div>
     </section>
@@ -2692,13 +2747,13 @@ function sportsEventTemplate(event) {
   return `<article class="sports-event ${event.status === 'live' ? 'is-live' : ''}">
     <a class="card-hit-area" href="/event/${event.id}" data-link aria-label="${escapeHtml(`${event.home} vs ${event.away}`)}"></a>
     <div class="sports-event-head">
-      <div><h2>${escapeHtml(event.home)} <span>vs.</span> ${escapeHtml(event.away)}</h2><p>${event.status === 'live' ? `<b><i></i>${escapeHtml(fixtureTimeLabel(event))}</b>` : escapeHtml(fixtureTimeLabel(event))} <span>·</span> ${escapeHtml(t(event.league))}</p></div>
+      <div><h2>${escapeHtml(event.home)} <span>vs.</span> ${escapeHtml(event.away)}</h2><p>${event.status === 'live' ? liveMetaMarkup(event) : escapeHtml(fixtureTimeLabel(event))} <span>·</span> ${escapeHtml(t(event.league))}</p></div>
     </div>
     <div class="sports-market-labels"><span>${escapeHtml(event.marketLabel || 'Match result')}</span>${outcomes.map((key) => `<span>${t(outcomeHeader(key))}</span>`).join('')}</div>
     <div class="sports-event-market ${outcomes.length === 2 ? 'two-way' : ''}">
       <div class="sports-matchup">
-        <div>${participantBadge(event, 'home')}<strong>${escapeHtml(event.home)}</strong>${event.score ? `<em>${escapeHtml(event.score.split('–')[0] || '')}</em>` : ''}</div>
-        <div>${participantBadge(event, 'away')}<strong>${escapeHtml(event.away)}</strong>${event.score ? `<em>${escapeHtml(event.score.split('–')[1] || '')}</em>` : ''}</div>
+        <div>${participantBadge(event, 'home')}${teamNameWithLine(event, 'home')}${event.score ? `<em>${escapeHtml(event.score.split('–')[0] || '')}</em>` : ''}</div>
+        <div>${participantBadge(event, 'away')}${teamNameWithLine(event, 'away')}${event.score ? `<em>${escapeHtml(event.score.split('–')[1] || '')}</em>` : ''}</div>
       </div>
       ${outcomes.map((key) => oddsButton(event, key, true)).join('')}
     </div>
@@ -2707,10 +2762,11 @@ function sportsEventTemplate(event) {
 }
 
 function sportsTicketTemplate(filteredEvents) {
-  const combined = state.selected.reduce((total, selection) => total * Number(selection.odds), 1);
+  const selectedSingle = state.selected.at(-1) || null;
+  const combined = selectedSingle ? Number(selectedSingle.odds) : 0;
   const noCash = Boolean(state.user && Number(state.user.balance) <= 0);
-  const focusedEvent = state.focusedMarket ? eventById(state.focusedMarket.eventId) : filteredEvents[0];
-  const focusedSelection = focusedEvent ? state.selected.find((selection) => selection.eventId === focusedEvent.id) : null;
+  const focusedEvent = selectedSingle ? eventById(selectedSingle.eventId) : state.focusedMarket ? eventById(state.focusedMarket.eventId) : filteredEvents[0];
+  const focusedSelection = selectedSingle;
   const focusedName = focusedSelection?.outcome === 'home'
     ? focusedEvent?.home
     : focusedSelection?.outcome === 'away'
@@ -2721,7 +2777,7 @@ function sportsTicketTemplate(filteredEvents) {
   const focusedBadge = focusedSelection?.outcome === 'draw' ? 'X' : (focusedName || focusedEvent?.home || '+').charAt(0);
   const focusedClosed = Boolean(focusedEvent && eventSettlementState(focusedEvent));
   const focusedUnavailable = Boolean(marketUnavailableMessage(focusedEvent));
-  const selectionUnavailable = state.selected.some(selection => marketUnavailableMessage(eventById(selection.eventId)));
+  const selectionUnavailable = selectedSingle && marketUnavailableMessage(eventById(selectedSingle.eventId));
   const slipUnavailable = focusedUnavailable || selectionUnavailable;
   if (focusedClosed) {
     return `<aside class="sports-bet-column sports-bet-column-result" aria-label="Final match outcome">${sportsOutcomeCardTemplate(focusedEvent, eventSettlementState(focusedEvent), focusedSelection)}${positionsBelowSlipTemplate(focusedEvent.id)}</aside>`;
@@ -2736,7 +2792,7 @@ function sportsTicketTemplate(filteredEvents) {
       ${focusedEvent ? `<div class="sports-slip-event">${participantBadge(focusedEvent, focusedSelection?.outcome || 'home')}<div><small>${escapeHtml(focusedEvent.home)} vs ${escapeHtml(focusedEvent.away)}</small><strong>${escapeHtml(focusedName)}</strong></div></div>${marketUnavailableNotice(focusedEvent)}${focusedClosed ? sportsOutcomeCardTemplate(focusedEvent, eventSettlementState(focusedEvent), focusedSelection) : `<div class="sports-slip-odds">${outcomeKeysFor(focusedEvent).map(marketOption).join('')}</div>`}` : `<div class="sports-slip-empty"><span>＋</span><div><strong>${t('No market selected')}</strong><small>${t('Choose a category with available events')}</small></div></div>`}
       <div class="sports-slip-section">
         <div class="sports-slip-label"><strong>${t('Selections')}</strong><span>${state.selected.length}</span></div>
-        ${state.selected.length ? `${ticketPriceUpdateNotice()}<div class="sports-slip-selections">${state.selected.map((selection) => `<div><span><b>${escapeHtml(selection.home)} vs ${escapeHtml(selection.away)}</b><small>${escapeHtml(selection.marketLabel || 'Match result')} · ${escapeHtml(selectionLabelFor(selection))}</small></span><strong>${Number(selection.odds).toFixed(2)}x</strong><button type="button" data-remove-selection="${selection.eventId}" aria-label="Remove selection">×</button></div>`).join('')}</div>` : ''}
+        ${state.selected.length ? `${ticketPriceUpdateNotice()}${slipRowsTemplate()}` : ''}
       </div>
       <div class="sports-slip-section sports-stake-section">
         <label for="sports-stake">${t('Stake')}</label>
@@ -2745,7 +2801,7 @@ function sportsTicketTemplate(filteredEvents) {
       </div>
       <div class="sports-slip-summary"><span><small>${t('Decimal odds')}</small><b>${state.selected.length ? `${combined.toFixed(2)}x` : '—'}</b></span><span><small>${t('Potential return')}</small><strong data-sports-slip-return>${moneyMarkup(state.selected.length ? state.stake * combined : 0)}</strong></span></div>
       ${state.user && noCash && state.selected.length ? `<div class="bet-slip-cash-alert sports-cash-alert" role="status"><span aria-hidden="true">✓</span><div><strong>No cash available</strong><small>Deposit funds to continue.</small></div></div>` : ''}
-      <button class="sports-login-to-bet ${state.selected.length === 1 && !focusedClosed && !slipUnavailable ? '' : 'disabled'}" type="button" ${focusedClosed || slipUnavailable || state.selected.length !== 1 ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${state.selected.length > 1 ? 'Provider quote required' : focusedClosed ? 'Betting closed' : slipUnavailable ? 'Market unavailable' : state.user ? state.selected.some((selection) => selection.priceUpdated) ? 'Place at updated odds' : 'Place demo bet' : t('Log in to place bet')}</button>
+      <button class="sports-login-to-bet ${state.selected.length && !focusedClosed && !slipUnavailable ? '' : 'disabled'}" type="button" ${focusedClosed || slipUnavailable || !state.selected.length ? 'disabled' : state.user ? 'data-review-bet' : 'data-auth-open="login"'}>${focusedClosed ? 'Betting closed' : slipUnavailable ? 'Market unavailable' : state.user ? selectedSingle?.priceUpdated ? 'Place at updated odds' : 'Place demo bet' : t('Log in to place bet')}</button>
       <p>${t('Simulation only. No real-money wagering is available.')}</p>
     </section>
     ${positionsBelowSlipTemplate(focusedEvent?.id)}
@@ -2760,7 +2816,7 @@ function sportsTemplate() {
       ${sportsNavigationTemplate()}
       <section class="sports-feed" aria-labelledby="sports-feed-title">
         ${sportsPillsTemplate()}
-        <div class="sports-feed-heading"><div><span>${t('Sportsbook')}</span><h1 id="sports-feed-title">${t(title)}</h1></div><span>${filtered.length} ${t('events')}</span></div>
+        <div class="sports-feed-heading"><div><h1 id="sports-feed-title">${t(title)}</h1></div><span>${filtered.length} ${t('events')}</span></div>
         ${filtered.length && filtered.every((event) => event.synthetic) ? '<p class="synthetic-data-notice" role="note">Demo fixtures and odds only · not real schedules or provider prices</p>' : ''}
         <div class="sports-event-list">${filtered.length ? filtered.map(sportsEventTemplate).join('') : `<div class="sports-empty"><h2>${t('No events available')}</h2><p>Select another sport or competition.</p></div>`}</div>
       </section>
@@ -3065,18 +3121,20 @@ function demoProbabilityHistory(event) {
 }
 
 function eventChartTemplate(event) {
+  const colors = eventOutcomeColors(event);
   const chartToggle = `<div class="event-chart-toggle ${state.showEventGraphs ? 'is-open' : ''}"><button type="button" data-toggle-event-graphs aria-expanded="${state.showEventGraphs}">${state.showEventGraphs ? 'Hide odds graph' : 'Show odds graph'}</button></div>`;
   if (!state.showEventGraphs) return chartToggle;
 
-  const hasVerifiedHistory = Array.isArray(event.probabilityHistory) && event.probabilityHistory.length > 1;
-  const observedHistory = event.historyKind === 'observed' && hasVerifiedHistory;
-  const historyLabel = observedHistory ? 'Observed sportsbook snapshots' : hasVerifiedHistory ? (event.historySource || 'Recorded sportsbook odds') : 'Demo price history';
+  const hasHistory = Array.isArray(event.probabilityHistory) && event.probabilityHistory.length > 1;
+  const syntheticHistory = event.historyKind === 'synthetic' || !hasHistory;
+  const observedHistory = event.historyKind === 'observed' && hasHistory;
+  const historyLabel = syntheticHistory ? 'Demo price history' : observedHistory ? 'Observed sportsbook snapshots' : (event.historySource || 'Recorded sportsbook odds');
   const allHistory = event.probabilityHistory || (hasExternalSportsData() ? [] : demoProbabilityHistory(event));
   if (allHistory.length < 2) {
     const current = eventProbabilities(event);
     const labels = [[event.home, current[0], 'home'], [t('Draw'), current[1], 'draw'], [event.away, current[2], 'away']]
       .filter(([, , key]) => outcomeKeysFor(event).includes(key))
-      .map(([name, value, key]) => `<div><i style="--series:${outcomeColors[key]}"></i><span>${escapeHtml(name)}</span><strong>${value == null ? '—' : `${Math.round(value)}%`}</strong></div>`).join('');
+      .map(([name, value, key]) => `<div><i style="--series:${colors[key]}"></i><span>${escapeHtml(name)}</span><strong>${value == null ? '—' : `${Math.round(value)}%`}</strong></div>`).join('');
     const status = event.historyKind === 'observed' ? 'Waiting for a second sportsbook snapshot' : 'No recorded price history yet';
     return `${chartToggle}<section class="event-chart-card chart-empty" aria-labelledby="odds-movement-title"><div class="event-section-head"><div><span>Probability history</span><h2 id="odds-movement-title">Probability movement</h2></div><div class="chart-ranges" aria-label="Chart range">${['1D', '1W', '1M', 'ALL'].map((range) => `<button class="${state.chartRange === range ? 'active' : ''}" type="button" data-chart-range="${range}">${range === 'ALL' ? t('All') : range}</button>`).join('')}</div></div><div class="chart-legend">${labels}</div><div class="event-chart chart-unavailable" role="img" aria-label="Empty probability movement chart"><strong>${status}</strong><span>The chart will populate when the backend records changing market prices.</span></div><p>This panel stays visible while real price history is being collected. No synthetic movement is being shown.</p></section>`;
   }
@@ -3091,14 +3149,14 @@ function eventChartTemplate(event) {
   const chartStatus = event.historyKind === 'observed' ? 'Observed since backend start' : event.replay ? `Historical replay · market ${event.marketStatus || 'status unavailable'}` : phase === 'live' ? 'Live · updating with the market' : phase === 'settled' ? 'Final · trading closed' : 'Pre-match · movement until kickoff';
   const labels = [[event.home, current[0], 'home'], [t('Draw'), current[1], 'draw'], [event.away, current[2], 'away']]
     .filter(([, , key]) => outcomeKeysFor(event).includes(key))
-    .map(([name, value, key]) => `<div><i style="--series:${outcomeColors[key]}"></i><span>${escapeHtml(name)}</span><strong data-chart-value="${key}">${value == null ? '—' : `${Math.round(value)}%`}</strong></div>`).join('');
+    .map(([name, value, key]) => `<div><i style="--series:${colors[key]}"></i><span>${escapeHtml(name)}</span><strong data-chart-value="${key}">${value == null ? '—' : `${Math.round(value)}%`}</strong></div>`).join('');
   return `${chartToggle}<section class="event-chart-card ${event.status === 'live' ? 'is-live' : ''} ${phase === 'settled' ? 'is-settled' : ''}" aria-labelledby="odds-movement-title">
     <div class="event-section-head"><div><span>${escapeHtml(historyLabel)} · ${chartStatus}</span><h2 id="odds-movement-title">${chartTitle}</h2></div><div class="chart-ranges" aria-label="Chart range">${['1D', '1W', '1M', 'ALL'].map((range) => `<button class="${state.chartRange === range ? 'active' : ''}" type="button" data-chart-range="${range}">${range === 'ALL' ? t('All') : range}</button>`).join('')}</div></div>
     <div class="chart-legend">${labels}</div>
-    <div class="event-chart" data-probability-chart data-event-id="${event.id}" data-bet-flow data-history='${escapeHtml(JSON.stringify(history))}' aria-label="${hasVerifiedHistory ? 'Verified' : 'Synthetic demo'} implied probability history for ${escapeHtml(event.home)}, draw and ${escapeHtml(event.away)}"></div>
+    <div class="event-chart" data-probability-chart data-event-id="${event.id}" data-bet-flow data-history='${escapeHtml(JSON.stringify(history))}' aria-label="${syntheticHistory ? 'Synthetic demo' : 'Recorded'} implied probability history for ${escapeHtml(event.home)}, draw and ${escapeHtml(event.away)}"></div>
     <p class="chart-bet-flow-note">${t('Simulated bet flow · fake-money amounts, not user wagers')}</p>
     <div class="event-chart-date"><span aria-hidden="true">◷</span><time datetime="${new Date(latestTime * 1000).toISOString()}">${escapeHtml(chartDate)}</time></div>
-    <p>${hasVerifiedHistory ? observedHistory ? 'Observed odds snapshots begin when the backend starts and are held in memory; they are not the bookmaker’s complete historical feed.' : `Recorded odds history. Source: ${escapeHtml(event.historySource || 'sportsbook archive')}.` : 'Synthetic demo history for interface testing only. It is not provider or live market data.'} <a href="https://www.tradingview.com" target="_blank" rel="noreferrer">Charts by TradingView Lightweight Charts</a></p>
+    <p>${syntheticHistory ? 'Synthetic demo history for interface testing only. It is not provider or live market data.' : observedHistory ? 'Observed odds snapshots begin when the backend starts and are held in memory; they are not the bookmaker’s complete historical feed.' : `Recorded odds history. Source: ${escapeHtml(event.historySource || 'sportsbook archive')}.`} <a href="https://www.tradingview.com" target="_blank" rel="noreferrer">Charts by TradingView Lightweight Charts</a></p>
   </section>`;
 }
 
@@ -3125,7 +3183,8 @@ function eventMarketTemplate(event) {
       odds: event.odds[key],
     });
     const replayAttributes = replayMarket && replaySelection ? `data-market-id="${escapeHtml(replayMarket.id)}" data-selection-id="${escapeHtml(replaySelection.id)}" data-selection-label="${escapeHtml(replaySelection.label)}" data-market-label="${escapeHtml(replayMarket.label)}" data-market-type="${escapeHtml(replayMarket.type)}" data-period="${escapeHtml(replayMarket.period)}" data-line="${replayMarket.line ?? ''}"` : '';
-    return `<div class="event-market-row outcome-${key} ${isWinner ? 'is-winner' : ''}">${participantBadge(event, key)}<strong>${escapeHtml(label)}</strong><b>${probability == null ? '—' : `${Math.round(probability)}%`}</b><em>${Number(event.odds[key]) > 1 ? `${Number(event.odds[key]).toFixed(2)}x` : '—'}</em><button class="${selected ? 'selected' : ''} ${settlement || outcomeUnavailable ? 'is-closed' : ''}" type="button" data-select-event="${event.id}" data-outcome="${key}" ${replayAttributes} aria-pressed="${selected}" ${selectionState.disabled ? 'disabled aria-disabled="true"' : ''}>${selectionState.buttonLabel}</button></div>`;
+    const tone = teamButtonTone(event, key);
+    return `<div class="event-market-row outcome-${key} ${isWinner ? 'is-winner' : ''}">${participantBadge(event, key)}${key === 'draw' ? `<strong>${escapeHtml(label)}</strong>` : teamNameWithLine(event, key)}<b>${probability == null ? '—' : `${Math.round(probability)}%`}</b><em>${Number(event.odds[key]) > 1 ? `${Number(event.odds[key]).toFixed(2)}x` : '—'}</em><button class="${tone.className} ${selected ? 'selected' : ''} ${settlement || outcomeUnavailable ? 'is-closed' : ''}"${tone.style} type="button" data-select-event="${event.id}" data-outcome="${key}" ${replayAttributes} aria-pressed="${selected}" ${selectionState.disabled ? 'disabled aria-disabled="true"' : ''}>${selectionState.buttonLabel}</button></div>`;
   }).join('')}</section>`;
 }
 
@@ -3202,7 +3261,7 @@ function moreMarketsTemplate(event) {
     </article>`;
   };
   return `<section class="more-markets-card prediction-markets" aria-label="Additional recorded match markets">
-    <div class="event-section-head"><div><span>HISTORICAL ${escapeHtml(event.oddsSource || 'SPORTSBOOK')} · ${markets.length} MARKETS</span><h2>More markets</h2></div><small class="prediction-market-method">Implied probability · decimal odds</small></div>
+    <div class="event-section-head"><div><h2>More markets</h2></div><small class="prediction-market-method">Implied probability · decimal odds</small></div>
     <p class="prediction-market-note">Recorded prices only. Probabilities are normalized—not exchange prices.</p>
     ${categories.map(group => `<details class="prediction-market-group" data-market-group-id="${escapeHtml(`${event.id}:${group.type}`)}"><summary><h3>${escapeHtml(group.label)}</h3><span>${group.markets.length} ${group.markets.length === 1 ? 'market' : 'markets'}</span><i aria-hidden="true"></i></summary><div class="prediction-market-grid">${group.markets.map(card).join('')}</div></details>`).join('')}
   </section>`;
@@ -3248,6 +3307,18 @@ function authTemplate(kind) {
   const returnTo = requestedReturn.startsWith('/') && !requestedReturn.startsWith('//') ? requestedReturn : '/';
   const hasSavedBet = state.selected.length > 0 && returnTo !== '/';
   return `<main id="main-content" class="shell-width simple-page auth-page"><section><span>Rovva demo</span><h1>${t(signup ? 'Sign up' : 'Log in')}</h1><p>${hasSavedBet ? 'Your bet slip and stake are saved. Continue to return to the same bet.' : 'Use Google, Apple or an Ethiopian phone number to enter the fake-money simulation.'}</p><button class="auth-page-open" type="button" data-auth-open="${signup ? 'signup' : 'login'}">Continue to Rovva</button><a href="${escapeHtml(returnTo)}" data-link>${hasSavedBet ? '← Back to bet' : t('Back to home')}</a></section></main>`;
+}
+
+function phoneAuthTemplate(kind) {
+  const signup = kind === 'signup';
+  const verify = kind === 'verify';
+  const error = state.authError ? `<p class="auth-error" role="alert">${escapeHtml(state.authError)}</p>` : '';
+  const notice = state.authNoticePhone ? `<p class="phone-auth-notice" role="status">${escapeHtml(state.authNoticePhone)}</p>` : '';
+  const phoneField = `<label for="auth-mobile">Phone number<div class="phone-input-wrap"><strong>+251</strong><input id="auth-mobile" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="912 345 678" maxlength="16" required value="${escapeHtml(state.authPhone.replace(/^\+251/, ''))}"></div></label>`;
+  const fields = verify
+    ? `<p>Enter the code sent to ${escapeHtml(state.authPhone || 'your phone')}.</p><label for="auth-code">Verification code<input id="auth-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus></label>`
+    : `${signup ? `<label for="auth-name">Full name<input id="auth-name" name="name" type="text" autocomplete="name" maxlength="40" required value="${escapeHtml(state.authFullName)}"></label>` : ''}${phoneField}<label for="auth-password">Password<input id="auth-password" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" minlength="${signup ? '8' : '1'}" required></label>`;
+  return `<main id="main-content" class="shell-width simple-page auth-page phone-auth-page"><section><a class="back-link" href="${verify ? '/phone-signup' : '/login'}" data-link>← Back</a><span>Rovva account</span><h1>${verify ? 'Verify your phone' : signup ? 'Create your account' : 'Sign in with phone'}</h1><p>${verify ? 'Confirm your number to protect your account.' : 'Use your Ethiopian mobile number to access your demo account.'}</p><form data-phone-account="${kind}">${fields}${error}${notice}<button type="submit" ${state.authBusy ? 'disabled' : ''}>${state.authBusy ? 'Please wait…' : verify ? 'Verify and continue' : signup ? 'Create account' : 'Sign in'}</button></form>${verify ? '<button class="phone-auth-link" type="button" data-phone-resend>Resend code</button>' : `<p class="phone-auth-switch">${signup ? 'Already have an account?' : 'New to Rovva?'} <a href="${signup ? '/phone-login' : '/phone-signup'}" data-link>${signup ? 'Sign in' : 'Create account'}</a></p>`}<p class="phone-auth-disclosure">Demo only · No real-money wagering.</p></section></main>`;
 }
 
 function walletActivityTabTemplate() {
@@ -4038,6 +4109,7 @@ function routeTemplate() {
   if (path === '/search') return searchTemplate();
   if (path.startsWith('/event/')) return eventTemplate(decodeURIComponent(path.split('/').pop()));
   if (path === '/login' || path === '/signup') return authTemplate(path.slice(1));
+  if (path === '/phone-login' || path === '/phone-signup' || path === '/phone-verify') return phoneAuthTemplate(path.slice('/phone-'.length));
   if (path === '/wallet') {
     state.betTab = 'wallet';
     window.history.replaceState(null, '', '/my-bets?tab=wallet');
@@ -4189,7 +4261,8 @@ function setupFeaturedChart() {
   try { history = JSON.parse(panel.dataset.history || '[]'); } catch { return; }
   if (!history.length) return;
   const keys = (panel.dataset.series || 'home,draw,away').split(',');
-  const colors = outcomeColors;
+  let colors = outcomeColors;
+  try { colors = { ...outcomeColors, ...JSON.parse(panel.dataset.colors || '{}') }; } catch { /* use fallback palette */ }
   const low = Number(panel.dataset.low);
   const high = Number(panel.dataset.high);
   const clip = panel.querySelector('[data-featured-clip]');
@@ -4455,9 +4528,16 @@ function render(preserveScroll = true) {
   });
   if (state.user?.id) {
     try {
-      if (betAttempts.read(state.user.id)) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">Bet outcome unknown · your original attempt is saved. <button type="button" data-resume-bet ${state.betSubmitting ? 'disabled' : ''}>Check pending bet</button> <button type="button" data-cancel-bet-attempt title="Cancel an unresolved placement attempt. An accepted ticket remains active." ${state.betSubmitting ? 'disabled' : ''}>Cancel attempt</button></div>`);
+      const pendingAttempt = betAttempts.read(state.user.id);
+      if (pendingAttempt) {
+        app.insertAdjacentHTML('afterbegin', '<div class="offline-banner bet-attempt-banner" role="status">Confirming your demo bet with Rovva… No duplicate stake will be submitted.</div>');
+        if (!state.betSubmitting && !state.pendingRecoveryScheduled) {
+          state.pendingRecoveryScheduled = true;
+          window.setTimeout(() => { state.pendingRecoveryScheduled = false; void placeCurrentBet({ recover: true }); }, 1800);
+        }
+      }
     } catch {
-      app.insertAdjacentHTML('afterbegin', '<div class="offline-banner" role="alert">Saved bet attempt needs review. New submissions are blocked until recovery is available.</div>');
+      app.insertAdjacentHTML('afterbegin', '<div class="offline-banner" role="alert">Rovva cannot safely confirm the saved demo bet yet. New submissions remain paused to prevent a duplicate stake.</div>');
     }
   }
   if (state.betAttemptNotice && state.betAttemptNotice.owner === state.user?.id) app.insertAdjacentHTML('afterbegin', `<div class="offline-banner bet-attempt-banner" role="status">${escapeHtml(state.betAttemptNotice.message)} ${state.betAttemptNotice.accepted ? '<button type="button" data-view-recovered-bet>View ticket</button>' : ''}<button type="button" data-dismiss-bet-attempt aria-label="Dismiss bet update">×</button></div>`);
@@ -4480,7 +4560,8 @@ function render(preserveScroll = true) {
   if (chartElement && chartModule) {
     const viewport = state.chartRange === mountedChartRange && previousChartViewport?.eventId === chartElement.dataset.eventId ? previousChartViewport : null;
     try {
-      destroyEventChart = chartModule.mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]'), { viewport, betFlow: chartElement.hasAttribute('data-bet-flow') });
+      const event = eventById(chartElement.dataset.eventId);
+      destroyEventChart = chartModule.mountProbabilityChart(chartElement, JSON.parse(chartElement.dataset.history || '[]'), { viewport, betFlow: chartElement.hasAttribute('data-bet-flow'), colors: event ? eventOutcomeColors(event) : outcomeColors });
       mountedChartRange = state.chartRange;
     }
     catch { chartElement.replaceChildren(); chartElement.classList.add('failed'); }
@@ -4502,7 +4583,6 @@ function render(preserveScroll = true) {
 
 async function placeCurrentBet({ recover = false } = {}) {
   if (state.betSubmitting) return;
-  if (!recover && state.selected.length > 1) { showToast('Multiple picks need a provider quote before submission.'); return; }
   const owner = state.user?.id;
   let pending;
   try {
@@ -4530,6 +4610,8 @@ async function placeCurrentBet({ recover = false } = {}) {
     if (state.user?.id !== owner) return;
     if (placed.outcome) {
       if (resolveUnplacedAttempt(owner, pending, placed.operation)) showToast(state.betAttemptNotice.message);
+      state.betSubmitting = false;
+      render();
       return;
     }
     const domainBet = placed.bet;
@@ -4546,20 +4628,20 @@ async function placeCurrentBet({ recover = false } = {}) {
       if (placed.ledgerEntry) state.transactions = [{ id: placed.ledgerEntry.id, betId: bet.id, type: placed.ledgerEntry.type, label: `${bet.selectionLabel} stake`, amount: fromMinorUnits(placed.ledgerEntry.amountMinor), fee: 0, status: 'completed', method: 'Rovva wallet', providerReference: bet.id, createdAt: placed.ledgerEntry.createdAt, processedAt: placed.ledgerEntry.createdAt, amountMinor: placed.ledgerEntry.amountMinor, balanceAfterMinor: placed.ledgerEntry.balanceAfterMinor, description: placed.ledgerEntry.description }, ...state.transactions];
     } else if (!state.bets.some((item) => item.id === bet.id)) state.bets = [bet, ...state.bets];
     state.recentBetId = bet.id;
-    state.selected = state.selected.filter((item) => !(item.eventId === selection.eventId && item.outcome === selection.outcome && (item.marketId || null) === (selection.marketId || null) && (item.selectionId || null) === (selection.selectionId || null)));
-    state.focusedMarket = state.selected.at(-1) ? { eventId: state.selected.at(-1).eventId, outcome: state.selected.at(-1).outcome, marketId: state.selected.at(-1).marketId || null, selectionId: state.selected.at(-1).selectionId || null } : null;
+    state.selected = [];
+    state.focusedMarket = null;
     if (!recover) state.stake = 0;
     state.betIdempotencyKey = null;
     state.betSubmitting = false;
     state.betQuote = null;
-    state.mobileSlipOpen = Boolean(state.selected.length);
+    state.mobileSlipOpen = false;
     persistTicket();
     persistAccountActivity();
     betAttempts.clear(owner);
     state.betReviewOpen = false;
     state.betAttemptNotice = null;
     state.betTab = isSettledBetStatus(bet.status) ? 'settled' : 'open';
-    navigate(`/my-bets/${encodeURIComponent(bet.id)}`);
+    state.receipt = bet;
     showToast(placed.duplicate ? 'This demo ticket was already accepted' : 'Demo bet accepted', 'success');
   } catch (error) {
     if (state.user?.id === owner) {
@@ -4570,7 +4652,7 @@ async function placeCurrentBet({ recover = false } = {}) {
       if (resolved) { showToast(state.betAttemptNotice.message); return; }
       // HTTP status alone does not prove a durable refusal; preserve the original key.
       if (!pending) state.betIdempotencyKey = null;
-      if (pending) showToast('Bet status not confirmed. Use Check pending bet to recover the original attempt; do not submit a replacement.');
+      if (pending) showToast('Rovva is confirming the original demo bet automatically. No replacement was submitted.');
       else if (!await recoverStaleBetPrice(error)) showToast(betSubmissionErrorMessage(error));
     }
   } finally {
@@ -4608,27 +4690,6 @@ app.addEventListener('click', async (event) => {
   }
   if (event.target.closest('[data-retry-support]')) {
     void loadSupportRequests();
-    return;
-  }
-  if (event.target.closest('[data-resume-bet]')) { await placeCurrentBet({ recover: true }); return; }
-  if (event.target.closest('[data-cancel-bet-attempt]')) {
-    const owner = state.user?.id;
-    if (!owner || state.betSubmitting) return;
-    let pending;
-    try { pending = betAttempts.read(owner); } catch { showToast('Saved attempt needs review.'); return; }
-    if (!pending) return;
-    state.betSubmitting = true;
-    render();
-    try {
-      const operation = await cancelBetOperation(pending.body.idempotencyKey);
-      if (state.user?.id !== owner) return;
-      const outcome = classifyBetOperation(pending, operation);
-      if (outcome === 'accepted') {
-        state.betSubmitting = false;
-        await placeCurrentBet({ recover: true });
-      } else if (resolveUnplacedAttempt(owner, pending, operation)) showToast(state.betAttemptNotice.message);
-    } catch { if (state.user?.id === owner) showToast('Cancellation is unconfirmed. Check the saved attempt again.'); }
-    finally { state.betSubmitting = false; render(); }
     return;
   }
   if (event.target.closest('[data-view-recovered-bet]')) { const betId = state.betAttemptNotice?.betId; state.betAttemptNotice = null; navigate(betId ? `/my-bets/${encodeURIComponent(betId)}` : '/my-bets'); return; }
@@ -4736,7 +4797,7 @@ app.addEventListener('click', async (event) => {
         state.stake = 0;
         state.betQuote = null;
         state.betIdempotencyKey = null;
-        localStorage.removeItem('rovva-ticket');
+        persistTicket();
       }
       await loadBackendEvents();
     }
@@ -4842,9 +4903,22 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (event.target.closest('[data-phone-start]')) {
-    state.authStep = 'phone';
+    const requestedReturn = new URLSearchParams(window.location.search).get('returnTo') || '';
+    const current = `${window.location.pathname}${window.location.search}`;
+    state.authReturnPath = requestedReturn.startsWith('/') && !requestedReturn.startsWith('//') ? requestedReturn : ['/login', '/signup'].includes(currentPath()) ? '/' : current;
+    state.authNoticePhone = '';
+    navigate(state.authIntent === 'signup' ? '/phone-signup' : '/phone-login');
+    return;
+  }
+  if (event.target.closest('[data-phone-resend]')) {
+    if (state.authBusy || !state.authPhone) return;
+    state.authBusy = true;
     state.authError = '';
+    state.authNoticePhone = '';
     render();
+    try { await resendPhoneCode(state.authPhone); state.authNoticePhone = 'A new code has been requested. Check your SMS.'; }
+    catch (error) { state.authError = error instanceof Error ? error.message : 'Could not resend the code.'; }
+    finally { state.authBusy = false; render(); }
     return;
   }
   if (event.target.closest('[data-auth-back]')) {
@@ -4867,6 +4941,7 @@ app.addEventListener('click', async (event) => {
     setDevelopmentUserId(null);
     squadsLoadSequence += 1;
     state.user = null;
+    loadDraftForOwner(null);
     state.groups = [];
     state.groupsStatus = 'idle';
     state.groupsError = '';
@@ -5067,7 +5142,6 @@ app.addEventListener('click', async (event) => {
     return;
   }
   if (event.target.closest('[data-review-bet]')) {
-    if (state.selected.length > 1) { showToast('Choose one pick to place a demo single. Multiple bets need a provider quote.'); return; }
     if (!state.selected.length) { showToast('Choose an outcome before placing your demo bet.'); return; }
     if (state.user && Number(state.user.balance) <= 0) {
       state.paymentModalOpen = true;
@@ -5096,6 +5170,15 @@ app.addEventListener('click', async (event) => {
   if (event.target.closest('[data-close-receipt]') || (event.target.matches('[data-bet-flow-overlay]') && state.receipt)) {
     state.receipt = null;
     render();
+    return;
+  }
+  const shareReceipt = event.target.closest('[data-share-receipt]');
+  if (shareReceipt) {
+    const title = shareReceipt.dataset.shareTitle || 'Rovva demo bet';
+    const text = shareReceipt.dataset.shareText || 'Rovva demo bet accepted.';
+    const url = shareReceipt.dataset.shareUrl || window.location.href;
+    const shared = await shareMatchNatively(title, url, text);
+    if (!shared) copyText(`${text} ${url}`, 'Bet details copied. Share them from any app.', 'Native sharing is unavailable here.');
     return;
   }
   if (event.target.closest('[data-confirm-bet]')) {
@@ -5472,13 +5555,11 @@ app.addEventListener('click', async (event) => {
 
   const remove = event.target.closest('[data-remove-selection]');
   if (remove) {
-    state.selected.splice(Number(remove.dataset.removeSelection), 1);
-    state.focusedMarket = state.selected.at(-1) ? { eventId: state.selected.at(-1).eventId, outcome: state.selected.at(-1).outcome } : null;
-    if (!state.selected.length) state.mobileSlipOpen = false;
+    state.selected = [];
+    state.focusedMarket = null;
+    state.mobileSlipOpen = false;
     persistTicket(); render(); return;
   }
-  const slipMode = event.target.closest('[data-slip-mode]');
-  if (slipMode) { state.slipMode = slipMode.dataset.slipMode; render(); return; }
   if (event.target.closest('[data-clear-ticket]')) { state.selected = []; state.focusedMarket = null; state.mobileSlipOpen = false; persistTicket(); render(); return; }
   if (event.target.closest('[data-ticket-empty]')) { showToast('Choose any decimal odds button to start a demo ticket.'); return; }
   if (event.target.closest('[data-extra-market]')) {
@@ -6051,12 +6132,12 @@ app.addEventListener('input', (event) => {
     state.stake = Math.max(0, Number(event.target.value) || 0);
     persistTicket();
     const card = event.target.closest('.ticket-card');
-    const combined = state.selected.reduce((total, selection) => total * Number(selection.odds), 1);
-    if (card) card.querySelector('[data-ticket-return]').innerHTML = moneyMarkup(state.stake * combined);
+    const singleOdds = Number(state.selected.at(-1)?.odds) || 0;
+    if (card) card.querySelector('[data-ticket-return]').innerHTML = moneyMarkup(state.stake * singleOdds);
     const sportsSlip = event.target.closest('.sports-bet-slip');
-    if (sportsSlip && state.selected.length) sportsSlip.querySelector('[data-sports-slip-return]').innerHTML = moneyMarkup(state.stake * combined);
+    if (sportsSlip && state.selected.length) sportsSlip.querySelector('[data-sports-slip-return]').innerHTML = moneyMarkup(state.stake * singleOdds);
     const mobileSlip = event.target.closest('.mobile-slip-sheet');
-    if (mobileSlip && state.selected.length) mobileSlip.querySelector('[data-mobile-slip-return]').innerHTML = moneyMarkup(state.stake * combined);
+    if (mobileSlip && state.selected.length) mobileSlip.querySelector('[data-mobile-slip-return]').innerHTML = moneyMarkup(state.stake * singleOdds);
   }
   if (event.target.matches('[data-search-input]')) {
     const dropdown = event.target.closest('form')?.querySelector('.search-dropdown');
@@ -6208,32 +6289,47 @@ app.addEventListener('submit', async (event) => {
     const query = new FormData(event.target).get('q')?.toString().trim() || '';
     navigate(`/search?q=${encodeURIComponent(query)}`);
   }
-  if (event.target.matches('[data-phone-auth]')) {
+  const phoneForm = event.target.closest('[data-phone-account]');
+  if (phoneForm) {
     event.preventDefault();
-    const rawPhone = new FormData(event.target).get('phone')?.toString() || '';
-    let digits = rawPhone.replace(/\D/g, '');
-    if (digits.length === 10 && digits.startsWith('0')) digits = digits.slice(1);
-    if (digits.length !== 9) {
-      state.authError = 'Enter a valid nine-digit Ethiopian phone number.';
-      render();
-      return;
-    }
-    state.authPhone = `+251 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
-    state.authStep = 'otp';
+    if (state.authBusy) return;
+    const mode = phoneForm.dataset.phoneAccount;
+    const fields = new FormData(phoneForm);
     state.authError = '';
-    render();
-  }
-  if (event.target.matches('[data-otp-auth]')) {
-    event.preventDefault();
-    const code = new FormData(event.target).get('code')?.toString().replace(/\D/g, '') || '';
-    if (code !== '251251') {
-      state.authError = 'That demo code is incorrect. Use 251251.';
+    state.authNoticePhone = '';
+    try {
+      const phone = mode === 'verify' ? state.authPhone : normalizeEthiopianPhone(fields.get('phone'));
+      if (mode !== 'verify') state.authPhone = phone;
+      if (mode === 'signup') state.authFullName = validatePhoneSignup(fields.get('name'), fields.get('password'));
+      const code = mode === 'verify' ? String(fields.get('code') || '').trim() : '';
+      if (mode === 'verify' && !state.authPhone) throw new Error('Start signup again to request a new code.');
+      if (mode === 'verify' && !/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code from your SMS.');
+      state.authBusy = true;
       render();
-      return;
-    }
-    state.authError = 'Phone sign-in is not enabled yet.';
-    state.authStep = 'providers';
-    render();
+      if (mode === 'signup') {
+        const result = await signUpWithPhone(phone, String(fields.get('password')), state.authFullName);
+        if (result.session) {
+          applyAuthSession(result.session);
+          sessionStorage.removeItem('rovva-phone-pending');
+          navigate(state.authReturnPath || '/');
+        } else {
+          sessionStorage.setItem('rovva-phone-pending', phone);
+          navigate('/phone-verify');
+          state.authNoticePhone = 'Check your SMS for a verification code.';
+        }
+      } else {
+        const session = mode === 'verify'
+          ? await verifyPhoneCode(phone, code)
+          : await signInWithPhone(phone, String(fields.get('password')));
+        if (!session) throw new Error('No session was returned. Please try again.');
+        applyAuthSession(session);
+        sessionStorage.removeItem('rovva-phone-pending');
+        navigate(state.authReturnPath || '/');
+      }
+    } catch (error) {
+      state.authError = error instanceof Error ? error.message : 'Phone authentication failed.';
+    } finally { state.authBusy = false; render(); }
+    return;
   }
   if (event.target.matches('[data-create-group-form]')) {
     event.preventDefault();

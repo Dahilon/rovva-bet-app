@@ -9,14 +9,14 @@ const CHART_THEME = {
   light: { text: '#8991a1', grid: '#e3e6ec', crosshairLine: '#aab0ba', crosshairLabelBg: '#e3e6ec', crosshairMarkerBorder: '#ffffff' },
 };
 
-export function mountProbabilityChart(container, history, { viewport = null, betFlow = false } = {}) {
+export function mountProbabilityChart(container, history, { viewport = null, betFlow = false, colors = outcomeColors } = {}) {
   if (!container || !Array.isArray(history) || history.length < 2) return () => {};
 
   const isLight = document.documentElement.dataset.theme === 'light';
   const theme = isLight ? CHART_THEME.light : CHART_THEME.dark;
   const card = container.closest('.event-chart-card');
   const isLive = Boolean(card?.classList.contains('is-live'));
-  const SERIES = Object.entries(isLight ? lightOutcomeColors : outcomeColors).filter(([key]) => history.some(point => Number.isFinite(point[key])));
+  const SERIES = Object.entries(colors === outcomeColors && isLight ? lightOutcomeColors : colors).filter(([key]) => history.some(point => Number.isFinite(point[key])));
 
   const chart = createChart(container, {
     autoSize: true,

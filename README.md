@@ -1,5 +1,7 @@
 # Rovva web prototype
 
+Phone signup is available at `/phone-signup`; phone/password sign-in is at `/phone-login`. Both use the configured Supabase project and the existing backend account. Local `supabase/config.toml` enables phone signup and SMS confirmation. To complete signup, configure an SMS provider that delivers to Ethiopian numbers in the hosted Supabase project (or local Auth stack), enable phone confirmation, and use the same project in the web, native, and backend environments. No SMS provider credentials are stored in this repository.
+
 This is an original sportsbook-first interface prototype for Rovva. It is intentionally not an exchange: there are no order books, shares, wallets, crypto, live settlement, deposits, or real-money wagering.
 
 Match data depends on backend mode: synthetic fixtures, the existing odds feed,
